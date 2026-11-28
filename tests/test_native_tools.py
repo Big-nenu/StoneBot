@@ -76,10 +76,12 @@ def test_web(root, pool):
             assert "Debes consultar" not in events.result.text
             assert len(model.requests) == 4
             review = model.requests[2]
-            assert "borrador interno NO enviado" in review["messages"][-1]["content"]
+            assert "Revisión interna del cierre" in review["messages"][0]["content"]
+            users = [m["content"] for m in review["messages"] if isinstance(m, dict) and m["role"] == "user"]
+            assert users[-1] == "¿Qué novedades hay?"
             assert "web_fetch" in review["tools"]
             assert not {"edit_local_text", "ejecutar_proceso", "gestionar_proceso"}.intersection(review["tools"])
-            assert all("borrador interno NO enviado" not in str(m) for m in worker.messages)
+            assert all("Revisión interna del cierre" not in str(m) for m in worker.messages)
             assert sum(1 for channel, text in events.events
                        if channel == "activity" and "resuelve el encargo" in text) == 1
         search.reset_mock()

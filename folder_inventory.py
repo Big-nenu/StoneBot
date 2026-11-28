@@ -63,7 +63,13 @@ def is_ranking_request(text):
 
 
 def uses_mcp(text):
-    return bool(re.search(r"Desktop Commander|\bMCP\b", text, re.I))
+    """Una fuente elegida explícitamente, no un término del tema de conversación."""
+    source = r"(?:Desktop Commander|MCP)\b"
+    return bool(re.search(
+        r"^\s*/mcp(?:\s|$)|"
+        r"\b(?:usa|usar|utiliza|utilizar|prueba|probar|llama|ejecuta|conecta)\s+(?:(?:el|la|un|una|al|a)\s+)*" + source +
+        r"|\b(?:con|usando|mediante|desde|del|a través de)\s+(?:(?:el|la|un|una|servidor|herramienta)\s+)*" + source,
+        text, re.I))
 
 
 def inventory_followup(text):

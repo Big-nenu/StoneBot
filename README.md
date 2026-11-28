@@ -36,6 +36,8 @@ La validación con Nemotron real detectó problemas de interpretación y alcance
 
 El ciclo admite una única revisión semántica del borrador en un chat local ordinario con lecturas observadas, diario disponible y presupuesto suficiente. El modelo puede continuar con lecturas autorizadas si el resultado no resuelve la solicitud original. La revisión no amplía el catálogo vigente, no permite escrituras ni procesos nuevos, no se activa después de efectos, denegaciones o bloqueos, y no persiste el borrador ni la instrucción interna en el chat. Las páginas web parciales permiten una síntesis del contenido observado con advertencia de alcance, sin retirar los controles de efectos, permisos, cobertura explícita o directivas incrustadas. La revisión es acotada: no garantiza la resolución de todos los encargos ni elimina los límites de tiempo.
 
+Las menciones de MCP como tema de una pregunta no seleccionan por sí solas una fuente MCP. La selección explícita de web admite las herramientas web nativas locales aunque no exista un servidor web MCP. La revisión del cierre añade su instrucción al contexto del sistema de esa ronda, sin inventar un nuevo mensaje de usuario ni persistir un borrador; la solicitud real sigue siendo el objetivo.
+
 Esta revisión no reescribe los chats anteriores.
 
 ## Hoja de ruta
