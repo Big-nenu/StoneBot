@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -111,6 +112,78 @@ async def test_shared_worker():
             assert all(getattr(spec, "function", None) != DISCOVER.function
                        for spec in client.chat.await_args.kwargs["tools"])
             session.call_tool.assert_awaited_once()
+    finally:
+        pool.close()
+
+
+async def test_default_local_catalog():
+    """Sin clasificar el lenguaje, el modelo puede elegir una capacidad real."""
+    schema = {"type": "object", "properties": {"query": {"type": "string"}},
+              "required": ["query"], "additionalProperties": False}
+    search = Tool(name="web_search_exa", inputSchema=schema,
+                  annotations=ToolAnnotations(readOnlyHint=True))
+    session = SimpleNamespace(list_tools=AsyncMock(return_value=SimpleNamespace(
+        tools=[search], nextCursor=None)), call_tool=AsyncMock(return_value=SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="Noticia observada")],
+            structuredContent=None, isError=False)))
+
+    @asynccontextmanager
+    async def open_session(*args, **kwargs):
+        yield session
+
+    pool = McpPool(open_session=open_session)
+    memory = SimpleNamespace(entries=AsyncMock(side_effect=AssertionError("No abrir memoria al preparar el catálogo")),
+                             call=AsyncMock(return_value="Recuerdo privado"))
+    try:
+        with patch.dict(os.environ, {}):
+            os.environ.pop("STONEBOT_DISCOVER_MCP", None)
+            config = {"sierra": {**SERVER, "read_tools": ["web_search_exa"]}}
+            with patch("turn_worker.load_servers", return_value=config):
+                for question in ("Hola.", "¿Y qué novedades hay de eso?", "Busca información en internet."):
+                    messages = [MESSAGES[0], {"role": "user", "content": question}]
+                    worker = Worker(messages, pool=pool, memory=memory)
+                    worker.local_ollama = True
+                    calls = []
+
+                    async def chat(**kwargs):
+                        names = {item.function.name for item in kwargs["tools"]}
+                        calls.append(names)
+                        if len(calls) == 1:
+                            assert {"inspect_local_files", "search_stonewave_memory", DISCOVER_NAME} <= names
+                            assert "elegir_fuente" not in names and "inject_memory" not in names
+                            alias, = [name for name in names if name.startswith("mcp_sierra_web_search_exa_")]
+                            return (response(final="Hola.") if question == "Hola." else
+                                    response((alias, {"query": "novedades"})))
+                        return response(final="Noticia observada.")
+
+                    result = await worker.chat_with_tools(SimpleNamespace(chat=chat), list(messages), {})
+                    assert result == ("Hola." if question == "Hola." else "Noticia observada.")
+                    assert len(calls) == (1 if question == "Hola." else 2)
+                assert session.call_tool.await_count == 2
+                memory.entries.assert_not_awaited()
+                memory.call.assert_not_awaited()
+
+                messages = [MESSAGES[0], {"role": "user", "content": "¿Y qué habíamos acordado antes?"}]
+                worker = Worker(messages, pool=pool, memory=memory)
+                worker.local_ollama = True
+                rounds = 0
+
+                async def private_chat(**kwargs):
+                    nonlocal rounds
+                    rounds += 1
+                    names = {item.function.name for item in kwargs["tools"]}
+                    if rounds == 1:
+                        alias, = [name for name in names if name.startswith("mcp_sierra_web_search_exa_")]
+                        return response(("search_stonewave_memory", {"text": "acuerdo"}),
+                                        (alias, {"query": "no autorizado"}))
+                    assert not any(name.startswith("mcp_") or name == DISCOVER_NAME for name in names)
+                    assert "Recuerdo privado" in str(kwargs["messages"])
+                    return response(final="Recuerdo consultado.")
+
+                assert await worker.chat_with_tools(SimpleNamespace(chat=private_chat), list(messages), {}) == "Recuerdo consultado."
+                assert worker.private_read
+                memory.call.assert_awaited_once_with("query_memory", text="acuerdo")
+                assert session.call_tool.await_count == 2
     finally:
         pool.close()
 
@@ -523,6 +596,7 @@ def test_structured_comparison_uses_authorized_data():
 
 if __name__ == "__main__":
     asyncio.run(test_shared_worker())
+    asyncio.run(test_default_local_catalog())
     asyncio.run(test_independent_read_after_denial())
     asyncio.run(test_bounded_mcp_pagination())
     test_empty_read_contract()

@@ -46,8 +46,8 @@ PROJECT_FILE = read_tool(
 )
 MEMORY_QUERY = read_tool(
     "search_stonewave_memory",
-    "Busca recuerdos personales pertinentes en StoneWave. Úsala cuando el usuario pida recordar "
-    "o contrastar una decisión previa. Construye la consulta con la evidencia que ya leíste.",
+    "Busca recuerdos personales pertinentes en StoneWave cuando el encargo dependa de información previa del usuario. "
+    "No la uses para preguntas generales ni para datos actuales del equipo. Si contrastas un archivo, consulta el tema concreto que leíste.",
     {"text": {"type": "string", "description": "Tema o decisión específica que quieres contrastar."}},
     ["text"],
 )

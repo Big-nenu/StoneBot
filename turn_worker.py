@@ -54,7 +54,7 @@ from mcp_pagination import NEXT_FIELDS, is_cursor, page_continuation_allowed, re
 from mcp_read_recovery import EmptyMcpReads, empty_read
 from mcp_permissions import allowed, independent_read_arguments, independent_read_requests, permission_signature, remember, safe_read
 from read_tools import (
-    LOCAL_FILES, LOCAL_READ_BLOCKS, MAX_OFFSET, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES,
+    LOCAL_FILES, LOCAL_READ_BLOCKS, MAX_OFFSET, MEMORY_QUERY, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES,
     LocalReadDenied, ReadTool, local_file_request, local_read_error, project_file_path,
     project_read_tools, project_text_for_model, read_result, resolve_target,
 )
@@ -1445,6 +1445,17 @@ class Worker:
         if web_link == "":
             return "¿Qué enlace quieres que abra? Pásamelo para consultar la página correcta."
         web_tools_only = bool(web_link) or source == "web"
+        explicit_memory = ordinary_turn and requests_memory(user_text)
+        # El chat local ordinario elige capacidades directamente. Las rutas
+        # especiales conservan sus límites de privacidad y alcance.
+        general_local = (ordinary_turn and source is None and not self.ai.cloud
+                         and os.getenv("STONEBOT_DISCOVER_MCP", "1") != "0"
+                         and isinstance(self.pool, McpPool)
+                         and not (local_read or web_tools_only or explicit_memory or uses_mcp(user_text))
+                         and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
+                         and not (self.private_read or self.read_sw_activity)
+                         and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
+                         and await self.verify_local_ollama())
         task_files = self.task is not None and not uses_mcp(self.task["objective"])
         offer_local_files = not self.ai.cloud and (attachment_context or task_files or (
             ordinary_turn and not web_tools_only and source in (None, "memoria", "archivos") and not uses_mcp(user_text)
@@ -1479,12 +1490,12 @@ class Worker:
         external_requested = (bool(web_link) or self.task is not None or learn or
                               bool(save_request and "markdown" in pending and save_request["target"]) or
                               local_read or source in ("web", "mcp") or
-                              (ordinary_turn and source is None and requests_external_tools(messages)))
+                              (ordinary_turn and source is None and not general_local and requests_external_tools(messages)))
         if ordinary_turn and external_requested:
             self.used_external_source = True
         memory_requested = ordinary_turn and not external_requested and (
             source == "memoria" or bool(messages and requests_memory(messages[-1]["content"])))
-        can_select_source = ordinary_turn and source is None and not external_requested and not memory_requested
+        can_select_source = ordinary_turn and source is None and not general_local and not external_requested and not memory_requested
         if can_select_source:
             specs.append(SELECT_SOURCE)
         saved_project_reads = self.task is not None and "project_read_project_id" in self.task
@@ -1552,7 +1563,7 @@ class Worker:
         skill_spec = Tool.model_validate(local_skills.tool_spec(skills)) if skills and not save_request else None
         used_mcp = False
         active_servers = False
-        discover_mcp = (os.getenv("STONEBOT_DISCOVER_MCP") == "1" and ordinary_turn
+        discover_mcp = ((general_local or os.getenv("STONEBOT_DISCOVER_MCP") == "1") and ordinary_turn
                         and not self.ai.cloud and not self.private_read and not self.read_sw_activity
                         and not local_read and not web_tools_only and not memory_requested
                         and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
@@ -1688,7 +1699,7 @@ class Worker:
                                    elegibles=available, exclusiones=dict(excluded),
                                    motivo="politica_de_herramienta" if (entries or metrics.get("configuracion")) and not available
                                    else "catalogo_vacio" if not entries else "elegibles")
-                    self.events.notice(f"MCP {name}. Herramientas disponibles para Nemotron: {available}.")
+                    self.events.notice(f"MCP {name}. Herramientas disponibles: {available}.")
                 except Exception as exc:
                     if self.trace:
                         failure = mcp_trace_state(exc)
@@ -1765,6 +1776,10 @@ class Worker:
                     messages = [{"role": "system", "content": directive}, *messages]
 
             registered_reads = dict(project_reads)
+            if general_local and self.memory is not None and self.share_memory:
+                # Reutiliza la lectura privada existente. StoneWave solo se conecta
+                # si el modelo necesita buscar un recuerdo.
+                registered_reads[MEMORY_QUERY.function.name] = ReadTool(MEMORY_QUERY, self.search_project_memory)
             if project_link is not None:
                 registered_reads[PROJECT_LINK.function.name] = ReadTool(PROJECT_LINK, project_link, private=False)
             if skill_spec is not None:
