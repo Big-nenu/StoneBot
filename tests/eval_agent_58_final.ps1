@@ -50,7 +50,7 @@ $inventario = ollama list
 if ($LASTEXITCODE -ne 0) { throw 'No responde Ollama local. Inicia el servidor a 8192.' }
 $ids = [ordered]@{}
 foreach ($modelo in $modelos) {
-    $patron = '^' + [regex]::Escape($modelo) + 's+(S+)'
+    $patron = '^' + [regex]::Escape($modelo) + '\s+(\S+)'
     $fila = $inventario | Select-String -Pattern $patron | Select-Object -First 1
     if (-not $fila) {
         New-Item -ItemType Directory -Path $carpeta -Force | Out-Null
