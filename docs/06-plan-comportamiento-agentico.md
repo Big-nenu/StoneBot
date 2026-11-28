@@ -134,7 +134,7 @@ Usar `307b40a` como referencia reproducible. Registrar las 31 suites existentes 
 | 5.3B Registro y alias (condicional) | 5.7 | Implementar únicamente si la evidencia justifica registro canónico/migración; de lo contrario documentar aplazamiento. |
 | 5.8 Prompt y evaluación final | anteriores | Ajustar prompt al final; evaluar con rúbrica uniforme, condiciones controladas, casos reservados y paridad Desktop. |
 
-La [guía de 5.8](14-decision-5.3B-y-preparacion-5.8.md#58-listo-para-preparar-el-candidato-y-medir-desde-powershell) deja un cambio de prompt propuesto y comandos de PowerShell para las dos revisiones. La matriz con Ollama queda pendiente de ejecución manual.
+La [guía de 5.8](14-decision-5.3B-y-preparacion-5.8.md#58-listo-para-preparar-el-candidato-y-medir-desde-powershell) deja un cambio de prompt propuesto y comandos de PowerShell para las dos revisiones. La matriz con Ollama queda pendiente de ejecución manual. La [preparación de la validación final a 8192 tokens](18-validacion-final-5.8.md) fija las revisiones y los casos independientes nuevos.
 
 La CLI conserva el alcance del paso 4, con perfiles separados, entrada de texto y Ollama local. Usar MCP de prueba con datos sintéticos. Mantener las capacidades existentes de Desktop y sus restricciones para proveedores en la nube, memoria y adjuntos. Incluir sus regresiones aunque la evaluación comparativa se ejecute con Ollama local.
 
