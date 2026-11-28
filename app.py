@@ -1614,10 +1614,12 @@ class StoneBot(QMainWindow):
     def confirmar_mcp(self, request):
         dialog = QMessageBox(self)
         terminal = request.get("local") and request["server"] == "Terminal de Windows"
-        local = request.get("local", False) and not terminal
+        local = request.get("local", False) and request.get("tool") == "guardar Markdown"
         files = request.get("local_files", False)
-        dialog.setWindowTitle("Terminal de Windows" if terminal else "Archivos locales" if files else
-                              ("Guardar archivo Markdown" if local else "Confirmar operación MCP"))
+        title = ("Terminal de Windows" if terminal else "Archivos locales" if files else
+                 "Guardar archivo Markdown" if local else
+                 request.get("server", "Confirmar operación") if request.get("local") else "Confirmar operación MCP")
+        dialog.setWindowTitle(title)
         dialog.setStyleSheet(dialog_style(self.appearance))
         dialog.setIcon(QMessageBox.Icon.Question)
         dialog.setTextFormat(Qt.TextFormat.PlainText)

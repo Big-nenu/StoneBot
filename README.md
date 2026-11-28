@@ -28,7 +28,11 @@ El prompt del agente orienta a resolver el objetivo, elegir herramientas disponi
 
 En el chat ordinario con Ollama local verificado y sin un ámbito privado de proyecto, las herramientas locales y las fuentes MCP habilitadas se ofrecen desde el inicio sin depender de la redacción de la solicitud ni de `elegir_fuente`. El catálogo MCP mantiene su límite y su descubrimiento por páginas. StoneWave se consulta bajo demanda mediante la lectura privada existente. Se conservan las rutas de enlace exacto, memoria explícita, proyecto protegido, MCP explícito y nube, así como los controles de permisos y el aislamiento de lecturas privadas. La variable `STONEBOT_DISCOVER_MCP=0` conserva el recorrido anterior para comparación.
 
-Esta revisión no añade todavía nuevas capacidades nativas ni reescribe los chats anteriores.
+El chat local ordinario con Ollama verificado ofrece ahora lectura de texto UTF-8, creación y edición por sustitución exacta con confirmación explícita. La edición conserva la protección de rutas y verifica el resultado; está limitada a archivos de hasta 512 KiB en Windows y se registra como efecto. Los alias powershell y cmd usan ejecutables de Windows y el directorio del proyecto o la carpeta personal por defecto. Como en el supervisor existente, un programa autorizado se ejecuta con los permisos de la cuenta de Windows: no es un sandbox de comandos.
+
+Las herramientas web nativas requieren autorización por petición, admiten HTTPS público sin credenciales, no ejecutan JavaScript ni siguen redirecciones a otro dominio, y no se ofrecen tras una lectura privada en el turno. La búsqueda usa la RSS público de Bing, que puede devolver errores o limitar resultados; no es una API garantizada. Los enlaces exactos del usuario pueden abrirse sin MCP si el modelo es local verificado. Los conectores web existentes siguen disponibles.
+
+Esta revisión no reescribe los chats anteriores.
 
 ## Hoja de ruta
 
@@ -290,7 +294,7 @@ El recorrido respeta la carpeta solicitada y avisa si hay entradas omitidas o se
 
 ### Leer y contrastar información en un proyecto
 
-Vincula una carpeta a un proyecto y usa un modelo ejecutado en Ollama local. En un chat de ese proyecto, prueba «Lee el README del proyecto y dime si contradice alguna decisión que recuerdes». StoneBot puede leer archivos Markdown y de texto UTF-8 dentro de esa carpeta, y consultar StoneWave en el mismo turno. **Leer contenido de archivos del proyecto** pide autorización por defecto. También se aplican las exclusiones de **Archivos locales**. Las lecturas paginadas indican el desplazamiento siguiente cuando está disponible. StoneBot acredita el archivo completo cuando reúne páginas contiguas de la misma revisión desde el inicio.
+Vincula una carpeta a un proyecto y usa un modelo ejecutado en Ollama local. En un chat de ese proyecto, prueba «Lee el README del proyecto y dime si contradice alguna decisión que recuerdes». StoneBot puede leer archivos Markdown y de texto UTF-8 dentro de esa carpeta, y consultar StoneWave en el mismo turno. **Leer contenido de archivos de texto** pide autorización por defecto. También se aplican las exclusiones de **Archivos locales**. Las lecturas paginadas indican el desplazamiento siguiente cuando está disponible. StoneBot acredita el archivo completo cuando reúne páginas contiguas de la misma revisión desde el inicio.
 
 Para incluir una página web, proporciona el enlace en el chat de proyecto y habilita un servidor MCP que ofrezca `web_fetch_exa`. En el turno combinado, esa llamada recibe únicamente la URL indicada y conserva su permiso MCP. Los resultados derivados del lector de archivos o de StoneWave en este flujo se ocultan al enviar el historial a un proveedor en la nube.
 

@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -28,12 +29,12 @@ WAIT_FIELD = {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_MS,
               "description": "Espera máxima en milisegundos. Por defecto, 1500. Usa 0 para devolver el estado actual."}
 
 PROCESS_TOOLS = [
-    read_tool(EXECUTE, "Ejecuta un .exe de Windows con autorización. Devuelve estado, salida y código si termina pronto. "
+    read_tool(EXECUTE, "Ejecuta un programa de Windows con autorización. Usa powershell para comandos de PowerShell con argumentos separados (por ejemplo -NoProfile, -NonInteractive, -Command, Get-Volume). Devuelve estado, salida y código si termina pronto. "
               "Si sigue activo o hay más salida, conserva el ID y usa gestionar_proceso. "
               "Si el usuario proporciona argv, pasa su primer elemento como programa y el resto como argumentos.",
-              {"programa": {"type": "string", "description": "Ruta absoluta del .exe"},
+              {"programa": {"type": "string", "description": "powershell, powershell.exe, cmd, cmd.exe o ruta absoluta del .exe"},
                "argumentos": {"type": "array", "items": {"type": "string"}},
-               "cwd": {"type": "string", "description": "Carpeta absoluta. Puede omitirse si el proyecto tiene carpeta vinculada."},
+               "cwd": {"type": "string", "description": "Carpeta absoluta. Por defecto la carpeta del proyecto o la carpeta personal."},
                "espera_ms": WAIT_FIELD}, ["programa"]),
     read_tool(MANAGE, "Lista ejecuciones del chat, consulta por ID o solicita cancelar por ID con autorización. "
               "Al consultar, omite el cursor para continuar donde quedó la lectura o usa 0 para releer.",
@@ -57,8 +58,14 @@ def translate(name, arguments, project):
     if name == EXECUTE:
         if set(arguments) - {"programa", "argumentos", "cwd", "espera_ms"}:
             raise ValueError("Usa programa, argumentos, cwd y espera_ms.")
-        cwd = arguments.get("cwd", (project or {}).get("folder"))
-        command = resolved_command({"argv": [arguments["programa"], *arguments.get("argumentos", [])], "cwd": cwd})
+        cwd = arguments.get("cwd") or (project or {}).get("folder") or str(Path.home())
+        program = arguments["programa"]
+        aliases = {"powershell": ("WindowsPowerShell", "v1.0", "powershell.exe"),
+                   "powershell.exe": ("WindowsPowerShell", "v1.0", "powershell.exe"),
+                   "cmd": ("cmd.exe",), "cmd.exe": ("cmd.exe",)}
+        if os.name == "nt" and program.casefold() in aliases:
+            program = str(Path(os.environ["SystemRoot"]) / "System32" / Path(*aliases[program.casefold()]))
+        command = resolved_command({"argv": [program, *arguments.get("argumentos", [])], "cwd": cwd})
         return START, command, arguments.get("espera_ms", WAIT_MS)
 
     action = arguments["accion"]

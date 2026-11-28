@@ -15,7 +15,7 @@ from stonebot_engine import safety
 from stonebot_engine.safety import IsolationError
 
 OPERATIONS = {"list": "Listar carpetas", "search": "Buscar archivos", "info": "Consultar propiedades",
-              "rank": "Clasificar por tamaño", "read": "Leer contenido de archivos del proyecto"}
+              "rank": "Clasificar por tamaño", "read": "Leer contenido de archivos de texto"}
 MODES = {"allow": "Permitir", "ask": "Preguntar", "deny": "Denegar"}
 RESULT_HEADER = "**Archivos locales**\n\n"
 RESULT_LIMIT = 80

@@ -10,7 +10,7 @@ from tasks import complete_page_versions
 
 
 READ_SOURCES = {"inspect_local_files": "archivos locales", "rank_local_files": "archivos locales",
-                "read_project_file": "archivo del proyecto"}
+                "read_project_file": "archivo del proyecto", "read_local_text": "archivo local"}
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 
 
@@ -60,7 +60,7 @@ class Evidence:
             for key in ("cobertura", "truncado", "recursivo", "total", "coincidencias_observadas", "omitidas"):
                 if key in data:
                     fields[key] = data[key]
-            if name == "read_project_file" and fields["estado"] == "ok":
+            if name in {"read_project_file", "read_local_text"} and fields["estado"] == "ok":
                 fields["cobertura"] = ("completa" if (data["archivo"], self.file_versions.get(data["archivo"]))
                                         in complete_page_versions(self.pages) else "parcial")
                 if result.model_content:
@@ -98,7 +98,7 @@ class Evidence:
             source = fields["procedencia"]
             if name in PROCESS_NAMES or fields["observacion"] in recovered:
                 continue
-            if source == "archivo del proyecto" and data.get("archivo"):
+            if source in {"archivo del proyecto", "archivo local"} and data.get("archivo"):
                 file = data["archivo"]
                 latest[source, file] = (fields, (file, self.file_versions.get(file)) not in complete_files)
             elif source == "MCP":

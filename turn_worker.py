@@ -45,6 +45,8 @@ from identity import INITIAL_IDENTITY, load_identity, update_identity
 from local_file_requests import continued_request, file_answer, inspect_path, parse_request
 from local_files import LocalFiles, OPERATIONS, RESULT_HEADER, load_settings as load_file_settings, local_path
 import local_skills
+import native_files
+import native_web
 from mcp_client import (
     call_external, connection_error, discover, is_desktop_commander, load_servers, ollama_tool,
     session_for,
@@ -928,6 +930,43 @@ class Worker:
                             desplazamiento_siguiente=next_offset if has_more and next_offset <= MAX_OFFSET else None,
                             contenido=content[:PAGE_CHARS], parcial=bool(offset or has_more)), revision)
 
+    async def read_local_text(self, arguments):
+        try:
+            path = local_path(arguments["path"])
+            offset = arguments.get("offset", 0)
+            if type(offset) is not int or not 0 <= offset <= MAX_OFFSET:
+                raise ValueError("Indica un desplazamiento válido.")
+            files = await self.authorize_local_files("read", path)
+            result, revision = await asyncio.to_thread(native_files.read_page, files, path, offset)
+            self.evidence.file_page(json.loads(result), tuple(revision))
+            self.check_pause()
+            return result
+        except (ValueError, IsolationError) as exc:
+            return local_read_error(exc)
+        except OSError:
+            return read_result(estado="error", mensaje="No pude abrir el archivo de texto.")
+
+    async def edit_local_text(self, arguments, journal):
+        try:
+            path = local_path(arguments["path"])
+            files = LocalFiles(load_file_settings())
+            if arguments["action"] == "replace":
+                files = await self.authorize_local_files("read", path)
+            path, original, updated = await asyncio.to_thread(native_files.prepare, files, arguments)
+        except (OSError, ValueError, IsolationError) as exc:
+            return ToolResult(str(exc), reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
+        if not await self.confirm_external("Archivos locales", "editar archivo de texto", arguments, local=True):
+            return ToolResult("La edición no fue autorizada.", reuse=False, status="sin ejecutar",
+                              code="OPERACION_DENEGADA")
+        self.check_pause()
+        journal.dispatched()
+        try:
+            await asyncio.to_thread(native_files.apply, LocalFiles(load_file_settings()), path, original, updated)
+        except (OSError, ValueError, IsolationError):
+            return ToolResult("No pude confirmar la escritura. Comprueba el archivo antes de repetirla.",
+                              reuse=False, status="sin confirmar")
+        return ToolResult(f"Archivo guardado y verificado en {path}.", reuse=False, status="verificada en disco")
+
     async def refresh_project_file_reads(self):
         latest = {step["key"]: step for step in self.task["steps"]}
         versions = {}
@@ -1721,6 +1760,7 @@ class Worker:
                         "Consulta solo esa ruta y lo que contiene. Si falta la ruta, pídela. Si la lectura falla, explícalo."
                     )}
             project_link = None
+            native_exact = False
             if web_link:
                 fetch = next((entry for entry in external.values() if entry[2].name == "web_fetch_exa"), None)
                 if fetch is not None:
@@ -1735,7 +1775,13 @@ class Worker:
                     external.clear()
                     specs = []
                 elif not external:
-                    return "No pude abrir el enlace. Habilita una herramienta web en Configuración → Extensiones… → MCP."
+                    if (not self.ai.cloud and await self.verify_local_ollama()
+                            and web_link.startswith("https://")
+                            and web_link == referenced_web_link([m for m in routing_messages[-5:] if m["role"] == "user"])):
+                        native_exact = True
+                        specs = []
+                    else:
+                        return "No pude abrir el enlace. Necesito una URL HTTPS pública o una herramienta web habilitada."
                 else:
                     specs = [tool for tool in specs if isinstance(tool, Tool) and tool.function.name in external]
                     messages = [*messages, {"role": "user", "content": (
@@ -1776,6 +1822,15 @@ class Worker:
                     messages = [{"role": "system", "content": directive}, *messages]
 
             registered_reads = dict(project_reads)
+            native_edit = (general_local and managed_process.WINDOWS_BACKEND and self.execution is not None)
+            native_web_specs = ([native_web.FETCH, native_web.SEARCH] if general_local else
+                                [native_web.FETCH] if native_exact else [])
+            web_names = {tool.function.name for tool in native_web_specs}
+            specs.extend(native_web_specs)
+            if general_local:
+                registered_reads[native_files.READ.function.name] = ReadTool(native_files.READ, self.read_local_text)
+            if native_edit:
+                specs.append(native_files.EDIT)
             if general_local and self.memory is not None and self.share_memory:
                 # Reutiliza la lectura privada existente. StoneWave solo se conecta
                 # si el modelo necesita buscar un recuerdo.
@@ -1826,7 +1881,7 @@ class Worker:
                     and not web_tools_only and await self.verify_local_ollama()):
                 process_specs = PROCESS_TOOLS
                 specs.extend(process_specs)
-                directive = ("Usa ejecutar_proceso con la ruta absoluta del programa y sus argumentos separados. "
+                directive = ("Usa ejecutar_proceso con powershell, cmd o la ruta absoluta del programa y sus argumentos separados. "
                              "Si devuelve terminación y salida completa, usa esos datos directamente. "
                              "Si sigue activo o queda salida, usa gestionar_proceso con su ID. "
                              "Indica el ID y el estado si el programa sigue activo al responder. "
@@ -1885,6 +1940,8 @@ class Worker:
                            local_reads | {name for name, entry in external.items() if safe_read(entry[2])})
             # Este ejecutor exige el destino solicitado y confirma ruta y contenido con el usuario.
             private_scope = local_reads | ({LOCAL_MARKDOWN.function.name} if local_markdown else set())
+            if native_edit:
+                private_scope.add(native_files.EDIT.function.name)
             if ordinary_turn and not self.ai.cloud and not external_requested and EXPERIENCES_TOOL in specs:
                 private_scope.add(query_experiences.__name__)
             process_scope = private_scope | {tool.function.name for tool in process_specs}
@@ -2221,7 +2278,7 @@ class Worker:
                         result = await self.run_project_task_read(name, tool, arguments)
                 else:
                     result = await tool.execute(arguments)
-                model_content = project_text_for_model(result) if name == PROJECT_FILE.function.name else None
+                model_content = project_text_for_model(result) if name in (PROJECT_FILE.function.name, native_files.READ.function.name) else None
                 data = json.loads(result)
                 code = data.get("codigo")
                 return ToolResult(result, status="error de lectura" if data.get("estado") == "error"
@@ -2593,6 +2650,38 @@ class Worker:
                 registered_read_started = True
                 return result
 
+            async def execute_native_edit(name, arguments):
+                self.private_read = True
+                self.used_external_source = True
+                return await self.edit_local_text(arguments, journal)
+
+            async def execute_native_web(name, arguments):
+                self.used_external_source = True
+                if self.private_read or self.read_sw_activity or self.ai.cloud or not await self.verify_local_ollama():
+                    return ToolResult("La consulta web no está disponible tras acceder a datos privados.",
+                                      reuse=False, status="sin ejecutar", code="DESTINO_BLOQUEADO")
+                if native_exact and arguments.get("url") != web_link:
+                    return ToolResult("Usa exactamente el enlace indicado por el usuario.",
+                                      reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
+                if not await self.confirm_external("Web pública", name, arguments, local=True):
+                    return ToolResult("La consulta web no fue autorizada.", reuse=False, status="sin ejecutar",
+                                      code="OPERACION_DENEGADA")
+                self.check_pause()
+                try:
+                    fn, value = ((native_web.read_page, arguments["url"]) if name == native_web.FETCH.function.name
+                                 else (native_web.search, arguments["query"]))
+                    async with asyncio.timeout(min(20, self.budget.remaining())):
+                        data = await asyncio.to_thread(fn, value)
+                except (OSError, ValueError, TimeoutError) as exc:
+                    return ToolResult(f"No pude consultar la web: {exc}", reuse=False, status="error de lectura")
+                self.check_pause()
+                result = json.dumps(data, ensure_ascii=False)
+                model_content = project_text_for_model(result) if name == native_web.FETCH.function.name else None
+                return ToolResult(result, model_content=model_content, status="respuesta recibida",
+                                  evidence={"procedencia": "web pública", "estado": "ok",
+                                            "cobertura": "parcial" if data.get("truncado") else "indeterminada",
+                                            "directivas_aisladas": json.loads(model_content).get("directivas_aisladas", 0) if model_content else 0})
+
             async def execute_discovery(name, arguments):
                 self.used_external_source = True
                 boundary = catalog.boundary
@@ -2610,6 +2699,9 @@ class Worker:
             catalog.register(registered_reads, execute_read)
             catalog.register(external, execute_external)
             catalog.register(memory_tools, execute_memory)
+            if native_edit:
+                catalog.register([native_files.EDIT.function.name], execute_native_edit)
+            catalog.register(web_names, execute_native_web)
             if visibility:
                 catalog.register([DISCOVER_MCP.function.name], execute_discovery)
 
@@ -2639,7 +2731,7 @@ class Worker:
                 if name == RECALL.function.name:
                     return None
                 read = (name in (process_tools.QUERY, DISCOVER_MCP.function.name) or name in registered_reads
-                        or name in activity_tools or name == local_skills.LOAD_SKILL
+                        or name in activity_tools or name in web_names or name == local_skills.LOAD_SKILL
                         or name == query_experiences.__name__ or
                         (name in external and safe_read(external[name][2], arguments)) or
                         (name in memory_tools and name in {"get_context", "query_memory", "list_memories",
@@ -2659,6 +2751,8 @@ class Worker:
                                           code="EFECTO_YA_REGISTRADO")
                     arguments = {key: value for key, value in arguments.items() if key != "espera_ms"}
                     limit_tools(process_scope)
+                elif name == native_files.EDIT.function.name:
+                    limit_tools(private_scope)
                 elif name == local_skills.LOAD_SKILL:
                     limit_tools(skill_scope)
                 if not read and (previous := journal.repeated_effect(name, arguments)):
@@ -2668,7 +2762,8 @@ class Worker:
                     prior_id = f" Consulta el ID {previous['run_id']}." if previous.get("run_id") else ""
                     return ToolResult(f"Acción omitida para evitar duplicados. Estado guardado: {previous['status']}." + prior_id,
                                       reuse=False, status="sin ejecutar", code="EFECTO_YA_REGISTRADO")
-                if (name in registered_reads and registered_reads[name].private) or name in activity_tools or name in PROCESS_NAMES:
+                if ((name in registered_reads and registered_reads[name].private) or name in activity_tools
+                        or name in PROCESS_NAMES or name == native_files.EDIT.function.name):
                     journal.state["protected"] = True
                     journal.state["activity_read" if name in activity_tools else "file_read"] = True
                 return journal.start(name, arguments, not read, remaining)
@@ -2677,7 +2772,7 @@ class Worker:
                 nonlocal uncertain_effect
                 if self.operation_denied:
                     limit_after_denial()
-                if (name in PROCESS_NAMES or name in memory_tools) and isinstance(result, ToolResult):
+                if (name in PROCESS_NAMES or name in memory_tools or name == native_files.EDIT.function.name) and isinstance(result, ToolResult):
                     uncertain_effect |= result.status == "sin confirmar" and name != process_tools.QUERY
                 if uncertain_effect:
                     limit_to_verification()
