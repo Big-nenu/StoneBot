@@ -66,12 +66,14 @@ class Receipt:
     start_confirmed: bool = False
     registered_start: bool = False
     exit_code: int | None = None
+    recovery: str | None = None
 
     def metadata(self):
         code = self.code or ("SIN_DESPACHO" if self.kind == "descarte" else self.state.upper())
         return {"llamada": self.number, "herramienta": self.tool, "estado": self.state,
                 "codigo": code, "motivo": REASONS.get(code, self.label()), "clase": self.kind,
                 "reutiliza": self.reused_from, "recuperada_por": self.recovered_by, "cobertura": self.coverage,
+                **({"origen": "motor", "recuperacion": self.recovery} if self.recovery else {}),
                 **({"inicio_confirmado": self.start_confirmed, "estado_proceso": self.process_state,
                     "codigo_terminacion": self.exit_code, "inicio_conciliado": self.registered_start} if self.run_id else {})}
 
@@ -93,11 +95,12 @@ class CallLedger:
         self.entries.append(entry)
         return entry
 
-    def propose(self, calls, admitted, offered=()):
+    def propose(self, calls, admitted, offered=(), *, recovery=None):
         self.known_tools.update(offered)
         for index, call in enumerate(calls):
             name = call.function.name
             entry = self.new(name if name in self.known_tools else "(desconocida)")
+            entry.recovery = recovery
             if index < admitted:
                 self.pending[id(call)].append((call, entry))
             else:

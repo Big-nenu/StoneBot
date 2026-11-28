@@ -3,6 +3,7 @@ import json
 import re
 
 from local_files import RESULT_HEADER
+from mcp_comparison import McpComparison
 from mcp_pagination import McpPagination
 from process_tools import PROCESS_NAMES, TERMINAL, latest_runs
 from tasks import complete_page_versions
@@ -25,6 +26,7 @@ class Evidence:
     def __init__(self):
         self.observations = []
         self.pagination = McpPagination()
+        self.comparison = McpComparison()
         self.pages = {}
         self.file_versions = {}
 

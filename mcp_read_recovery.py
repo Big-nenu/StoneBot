@@ -1,7 +1,7 @@
 """Límites verificables para corregir una lectura MCP sin datos."""
 import re
 
-from mcp_pagination import CURSOR_FIELDS, NEXT_FIELDS, argument_key
+from mcp_pagination import CURSOR_FIELDS, NEXT_FIELDS, argument_key, is_cursor
 from tool_validation import InvalidToolArguments, validate_arguments
 from turn_budget import SCOPE_FIELDS
 
@@ -61,16 +61,20 @@ def same_scope_correction(previous, proposed, schema, user_text):
     return bool(re.search(r"(?<![\w.-])" + re.escape(new) + r"(?![\w-]|\.[\w])", user_text))
 
 
-def has_scope_correction(previous, schema, user_text):
+def scope_corrections(previous, schema, user_text, page_goal):
+    """Propone únicamente argumentos trazables al pedido o al inicio declarado."""
     properties = schema.get("properties", {})
     if not isinstance(properties, dict):
-        return False
+        return
     literals = {match.group() for match in IDENTIFIER.finditer(user_text)}
+    token_supplied = re.search(r"\b(?:cursor|token)\b", user_text, re.I)
     for field, old in previous.items():
         definition = properties.get(field, {})
         if not isinstance(definition, dict):
             continue
-        if field in CURSOR_FIELDS and "default" in definition:
+        if field in CURSOR_FIELDS:
+            if not page_goal or token_supplied or not is_cursor(definition.get("default")):
+                continue
             values = (definition["default"],)
         elif isinstance(old, str) and IDENTIFIER.fullmatch(old):
             values = (value for value in literals if value != old and old in re.split(r"[-.]", value))
@@ -84,8 +88,7 @@ def has_scope_correction(previous, schema, user_text):
                 validate_arguments(schema, proposed)
             except InvalidToolArguments:
                 continue
-            return True
-    return False
+            yield proposed
 
 
 class EmptyMcpReads:
@@ -101,6 +104,9 @@ class EmptyMcpReads:
             if candidate == key or (candidate[0] == name and same_scope_correction(original, arguments, schema, user_text)):
                 del self.pending[candidate]
 
-    def accepts(self, name, proposed, schema, user_text):
-        return any(tool == name and same_scope_correction(previous, proposed, schema, user_text)
-                   for (tool, _), previous in self.pending.items())
+    def unique_correction(self, name, schema, user_text, page_goal):
+        originals = [original for (tool, _), original in self.pending.items() if tool == name]
+        if len(originals) != 1:
+            return None
+        corrections = list(scope_corrections(originals[0], schema, user_text, page_goal))
+        return corrections[0] if len(corrections) == 1 else None

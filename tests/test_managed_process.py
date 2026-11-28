@@ -19,6 +19,7 @@ import mcp_client
 import process_tools
 import turn_worker
 from chat_execution import ChatExecution
+from engine_harness import FakeModel, reply, run_turn
 from ollama import Message
 
 
@@ -143,6 +144,58 @@ async def verify_and_block_duplicate(root):
         assert saved[1]["steps"][0]["result"] == historical
         assert saved[1]["steps"][0]["process_state"] == "ejecutando"
     confirm.assert_not_awaited()
+
+
+def historical_lookup_without_model_calls(root):
+    run_id, other = uuid4().hex, uuid4().hex
+    scope = ["local"]
+    profile = root / "perfil"
+    folder = profile / "procesos" / "1" / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    folder.mkdir(parents=True)
+    with jobs.connection(jobs.location(folder, run_id)) as db:
+        db.executescript(jobs.SCHEMA)
+        db.execute("INSERT INTO job(command,cwd,state,code,heartbeat) VALUES ('[]','', 'terminado',5,?)",
+                   (time.time(),))
+        db.executemany("INSERT INTO output(text) VALUES(?)", [("primera",), ("segunda",)])
+    lookup = "Consulta el proceso anterior y dame la segunda línea y el código."
+    scenarios = (
+        (lookup, {run_id: 1}, True, False),
+        (f"Consulta el proceso {run_id} y dame su resultado.", {run_id: 1, other: 0}, True, False),
+        (lookup, {run_id: 1, other: 0}, False, True),
+        (f"Consulta el proceso {other}.", {run_id: 1}, False, True),
+        ("Consulta el proceso anterior y cancela su ejecución.", {run_id: 1}, False, False),
+        ("Consulta el proceso anterior desde el cursor 0.", {run_id: 1}, False, False),
+    )
+    for text, positions, expected, ambiguous in scenarios:
+        def scoped_positions(chat_id, current_scope):
+            assert chat_id == 1 and current_scope == scope
+            return positions
+
+        execution = ChatExecution(1, None, lambda mid, version, state: version + 1, text, scope)
+        execution.chat_id = 1
+        execution.saved_process_positions = scoped_positions
+        worker = turn_worker.Worker([{"role": "system", "content": "Usa el resultado."},
+                                     {"role": "user", "content": text}], execution=execution)
+        model = FakeModel(reply("Respuesta del modelo sin propuestas."))
+        with (patch.object(jobs, "WINDOWS_BACKEND", True),
+              patch.object(jobs, "inspect_run", wraps=jobs.inspect_run) as inspect,
+              patch.object(jobs, "start") as start):
+            outcome = run_turn(worker, model, profile).result
+        assert outcome.kind == "finished", outcome.text
+        start.assert_not_called()
+        if expected:
+            inspect.assert_called_once()
+            assert inspect.call_args.args == (folder, run_id, 1)
+            assert len(model.requests) == 1 and not model.requests[0]["tools"]
+            metadata = worker.calls.entries[0].metadata()
+            assert metadata["recuperacion"] == "proceso_historico" and metadata["codigo_terminacion"] == 5
+            assert "segunda" in outcome.text and "**5**" in outcome.text
+            assert "primera" not in outcome.text
+        else:
+            inspect.assert_not_called()
+            assert not worker.calls.entries
+            if ambiguous:
+                assert "Indica su ID" in outcome.text and not model.requests
 
 
 async def chat(root, approved, retry=False, allow_retry=True):
@@ -297,6 +350,7 @@ if __name__ == "__main__":
         sys.exit(0)
     with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
+        historical_lookup_without_model_calls(root / "historico")
         paginated_observation(root)
         asyncio.run(window_bound(root))
         isolated = root / "duplicado"

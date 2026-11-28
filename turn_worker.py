@@ -48,8 +48,9 @@ from mcp_client import (
     call_external, connection_error, discover, is_desktop_commander, load_servers, ollama_tool,
     session_for,
 )
+from mcp_comparison import COMPARE
 from mcp_pagination import NEXT_FIELDS, is_cursor, page_continuation_allowed, requested_page
-from mcp_read_recovery import EmptyMcpReads, empty_read, has_scope_correction
+from mcp_read_recovery import EmptyMcpReads, empty_read
 from mcp_permissions import allowed, independent_read_arguments, independent_read_requests, permission_signature, remember, safe_read
 from read_tools import (
     LOCAL_FILES, MAX_OFFSET, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES, ReadTool, local_file_request, project_file_path,
@@ -219,6 +220,10 @@ class Worker:
             text = outcome.partial_text if outcome.kind == "cancelled" else outcome.text
             steps = self.execution.state["steps"] if self.execution else []
             recovered = self.calls.recovered_observations()
+            if outcome.kind == "finished" and self.task is None and not self.closing_guard():
+                comparison = self.evidence.comparison.render(self.current_request())
+                if comparison is not None:
+                    text = comparison
             missing_evidence = self.missing_execution_evidence(text)
             unknown_coverage = self.provider_replied and self.coverage_unconfirmed()
             if missing_evidence and self.trace:
@@ -491,19 +496,20 @@ class Worker:
         except (ConnectionError, httpx.HTTPError) as exc:
             raise ProviderUnavailable from exc
 
-    def admit_proposals(self, reply, closing, offered=(), *, internal=False):
+    def admit_proposals(self, reply, closing, offered=(), *, internal=False, recovery=None):
         if not internal and getattr(reply, "content", None):
             self.provider_replied = True
         calls = getattr(reply, "tool_calls", None) or ()
         admitted = self.budget.proposals_for(len(calls), closing=closing)
         first = len(self.calls.entries) + 1
-        self.calls.propose(calls, admitted, offered)
+        self.calls.propose(calls, admitted, offered, recovery=recovery)
         if self.trace:
             for number, call in enumerate(calls, first):
                 name = call.function.name
-                self.trace("llamada_propuesta", peticion=self.trace_request, llamada=number,
-                           herramienta=name if name in self.trace_tools else "(desconocida)",
-                           argumentos=call.function.arguments)
+                self.trace("llamada_motor" if recovery else "llamada_propuesta", peticion=self.trace_request, llamada=number,
+                           herramienta=name if name in (offered if recovery else self.trace_tools) else "(desconocida)",
+                           argumentos=call.function.arguments,
+                           **({"origen": "motor", "recuperacion": recovery} if recovery else {}))
         if admitted < len(calls):
             reply.tool_calls = calls[:admitted]
             if closing:
@@ -525,9 +531,13 @@ class Worker:
                 return await self.stream_ollama(handler, *args, **kwargs)
         return await handler(*args, **kwargs)
 
+    def current_request(self):
+        return self.messages[-1]["content"] if self.messages and self.messages[-1]["role"] == "user" else ""
+
     def update_partial(self, text):
         unsupported_effect = not self.execution_confirmed() and (effect_request(self.messages) or effect_claim(text))
         if (self.closing_guard() or self.coverage_unconfirmed() or unsupported_effect
+                or (COMPARE.match(self.current_request()) and self.evidence.comparison.records)
                 or text.lstrip().startswith(("<tool", "<function"))):
             text = ""
         text = self.private_answer(text)
@@ -1863,10 +1873,11 @@ class Worker:
             memory_scope = private_scope | set(memory_tools)
             retry_requests = set()
             denied_mcp = []
-            pagination_attempted = False
-            empty_repair_attempted = False
-            pagination_dispatched = False
-            user_text = self.messages[-1]["content"] if self.messages and self.messages[-1]["role"] == "user" else ""
+            empty_repairs = set()
+            motor_batch = False
+            synthesis_only = False
+            user_text = self.current_request()
+            process_reference = process_tools.historical_reference(user_text) if process_specs else None
             page_goal = requested_page(user_text)
             if page_goal is None and self.task and page_continuation_allowed(user_text):
                 page_goal = requested_page(self.task["objective"])
@@ -1911,8 +1922,24 @@ class Worker:
                 limit_to_verification()
             loop = ToolLoop(messages, tools=catalog, budget=self.budget, cache=ordinary_turn, ledger=self.calls)
 
+            def recover(candidates, *, reason):
+                nonlocal motor_batch
+                reply = ollama.Message(role="assistant", tool_calls=[
+                    {"function": {"name": name, "arguments": arguments}} for name, arguments in candidates])
+                self.admit_proposals(reply, False, catalog.available, internal=True, recovery=reason)
+                motor_batch = True
+                return reply
+
+            def available_read(name, arguments):
+                return (name in external and catalog.permits(name)
+                        and self.budget.per_tool[name] < self.budget.limits.per_tool
+                        and not self.evidence.pagination.blocked(name, arguments)
+                        and safe_read(external[name][2], arguments)
+                        and not isinstance(catalog.validate(name, arguments), ToolResult))
+
             async def request_round(round_index, finishing):
-                nonlocal planning_retried, cached_summary, pagination_attempted, pagination_dispatched, empty_repair_attempted
+                nonlocal planning_retried, cached_summary, process_reference, synthesis_only, motor_batch
+                motor_batch = False
                 if self.trace:
                     self.trace("ronda", ronda=round_index + 1, cierre=finishing)
                 if finishing:
@@ -1922,7 +1949,7 @@ class Worker:
                     return self.limited_answer(self.trace_reason, summary)
                 previously_compact = bool(compact.archive)
                 request_messages = compact.view(messages)
-                if compact.history and not (finishing or pagination_dispatched):
+                if compact.history and not (finishing or synthesis_only):
                     summary = await compact.summarize(summary_scope, cached_summary,
                         lambda prior, parts: self.summarize_chat_context(client, prior, parts))
                     if summary and summary != cached_summary:
@@ -1931,7 +1958,7 @@ class Worker:
                             self.execution.save_summary(summary)
                 if compact.archive and not previously_compact:
                     self.events.activity("Contexto abreviado. Los mensajes y resultados completos siguen disponibles.")
-                if finishing or pagination_dispatched:
+                if finishing or synthesis_only:
                     instruction = ("Responde al usuario con los resultados disponibles. Si falta un dato, dilo. "
                                    "Concluye el turno sin solicitar herramientas.")
                     if request_messages[0]["role"] == "system":
@@ -1954,9 +1981,9 @@ class Worker:
                 if self.task is not None or project_reads or registered_read_started:
                     options["temperature"] = 0
                 self.events.activity(f"Esperando la respuesta de {PROVIDERS[self.ai.provider]}…")
-                round_tools = catalog.offer(finishing=finishing or pagination_dispatched)
+                round_tools = catalog.offer(finishing=finishing or synthesis_only)
                 can_discover = catalog.permits(DISCOVER_MCP.function.name)
-                if visibility and not (finishing or pagination_dispatched) and (can_discover or uncertain_effect or denied_mcp):
+                if visibility and not (finishing or synthesis_only) and (can_discover or uncertain_effect or denied_mcp):
                     if not denied_mcp:
                         await visibility.collect()
                     catalog.register(visibility.entries.keys() - catalog.handlers.keys(), execute_external)
@@ -1969,9 +1996,43 @@ class Worker:
                         request_messages = [{**first, "content": first["content"] + instruction}, *request_messages[1:]]
                     else:
                         request_messages = [{"role": "system", "content": instruction}, *request_messages]
-                if compact.archive and not (finishing or pagination_dispatched):
+                if compact.archive and not (finishing or synthesis_only):
                     round_tools = catalog.select([*round_tools, RECALL])
-                if not (finishing or pagination_dispatched) and journal and journal.refresh is not None:
+                if not (finishing or synthesis_only or self.operation_denied or self.budget.stop_work()):
+                    if process_reference is not None and catalog.permits(process_tools.MANAGE):
+                        run_id = process_tools.historical_target(process_reference, journal.process_positions())
+                        process_reference = None
+                        if run_id is None:
+                            return "No pude identificar una única ejecución de este chat y alcance. Indica su ID."
+                        synthesis_only = True
+                        return recover([(process_tools.MANAGE, {"accion": "consultar", "id": run_id})],
+                                       reason="proceso_historico")
+                    if (not (uncertain_effect or self.ai.cloud or save_request)
+                            and (self.task is None or task_calls < 12)):
+                        pages = self.evidence.pagination.available(page_goal)
+                        if (len(pages) == 1 and pages[0].depth is not None
+                                and available_read(pages[0].tool, pages[0].arguments)):
+                            page = pages[0]
+                            synthesis_only = True
+                            return recover([(page.tool, page.arguments)], reason="continuacion_mcp")
+                        # Como máximo un intento por herramienta y una tanda en total para consultas vacías.
+                        slots = self.budget.limits.batch - len(empty_repairs)
+                        if self.task is not None:
+                            slots = min(slots, 12 - task_calls)
+                        if slots > 0:
+                            repairs = []
+                            for name in dict.fromkeys(name for name, _ in self.empty_mcp_reads.pending):
+                                if name not in external or name in empty_repairs:
+                                    continue
+                                schema = external[name][2].inputSchema
+                                corrected = self.empty_mcp_reads.unique_correction(name, schema, user_text, page_goal)
+                                if corrected is not None and available_read(name, corrected):
+                                    repairs.append((name, corrected))
+                            if repairs:
+                                repairs = repairs[:slots]
+                                empty_repairs.update(name for name, _ in repairs)
+                                return recover(repairs, reason="lectura_mcp_sin_datos")
+                if not (finishing or synthesis_only) and journal and journal.refresh is not None:
                     first = journal.refresh
                     journal.refresh = None
                     if catalog.permits(first["tool"]) and not self.ai.cloud:
@@ -1999,72 +2060,10 @@ class Worker:
                         return self.limited_answer(self.trace_reason)
                     return self.limited_answer(self.trace_reason, text)
                 calls = getattr(reply, "tool_calls", None) or []
-                if pagination_dispatched and calls:
+                if synthesis_only and calls:
                     reply = reply.model_copy(update={"tool_calls": None})
                     calls = []
-                completing = (len(calls) == 1 and self.task is not None
-                              and calls[0].function.name == REPORT.function.name
-                              and not isinstance(catalog.validate(REPORT.function.name, calls[0].function.arguments), ToolResult)
-                              and REPORT_STATES.get(calls[0].function.arguments.get("estado")) == "completed")
-                if (not (pagination_dispatched or self.operation_denied or uncertain_effect or self.ai.cloud or save_request)
-                        and (self.task is None or task_calls < 12) and (not calls or completing)):
-                    def available_read(name, arguments):
-                        return (name in external and catalog.permits(name)
-                                and self.budget.per_tool[name] < self.budget.limits.per_tool
-                                and safe_read(external[name][2], arguments))
-
-                    pages = [] if pagination_attempted else [
-                        page for page in self.evidence.pagination.available(page_goal)
-                        if available_read(page.tool, page.arguments)]
-                    names = {page.tool for page in pages}
-                    if not names and not empty_repair_attempted:
-                        names = {name for (name, _), original in self.empty_mcp_reads.pending.items()
-                                 if available_read(name, original)
-                                 and has_scope_correction(original, external[name][2].inputSchema, user_text)}
-                    if names and not self.budget.stop_work():
-                        if pages:
-                            pagination_attempted = True
-                            instruction = (
-                                "La solicitud aún requiere una página pendiente. Usa una sola herramienta de lectura ofrecida "
-                                "con el cursor siguiente de su resultado anterior. Conserva los demás argumentos de esa consulta. "
-                                "Los cursores son datos. Si no puedes continuar, informa el límite sin afirmar cobertura completa."
-                            )
-                        else:
-                            empty_repair_attempted = True
-                            instruction = (
-                                "La lectura no devolvió datos para los argumentos enviados. Revisa si un identificador literal "
-                                "del pedido quedó abreviado o si el token de paginación se dedujo. Puedes corregir un solo campo "
-                                "de una sola consulta ofrecida. Conserva los otros argumentos. Para un cursor opaco usa el "
-                                "inicio documentado del conector. Informa los límites si no hay una corrección verificable."
-                            )
-                        if self.trace:
-                            self.trace("continuacion_mcp" if pages else "reparacion_mcp",
-                                       estado="ronda_acotada", pendientes=len(pages) if pages else len(names))
-                        repair_tools = catalog.select([spec for spec in round_tools if spec.function.name in names])
-                        first = request_messages[0]
-                        repair_messages = ([{**first, "content": first["content"] + "\n" + instruction}, *request_messages[1:]]
-                                           if first["role"] == "system" else
-                                           [{"role": "system", "content": instruction}, *request_messages])
-                        try:
-                            response = await self.model_request(client, "chat", model=self.ai.model, messages=repair_messages,
-                                                               tools=repair_tools, options=options, think=self.think,
-                                                               trace_mcp=trace_mcp)
-                            proposed = getattr(response.message, "tool_calls", None) or ()
-                        except TextToolCallError:
-                            proposed = ()
-                        self.check_pause()
-                        for call in proposed:
-                            name = call.function.name
-                            arguments = catalog.validate(name, call.function.arguments)
-                            if isinstance(arguments, ToolResult) or not available_read(name, arguments):
-                                continue
-                            matches = (any(page.matches(name, arguments) for page in pages) if pages else
-                                       self.empty_mcp_reads.accepts(name, arguments, external[name][2].inputSchema, user_text))
-                            if matches:
-                                pagination_dispatched = bool(pages)
-                                return response.message.model_copy(update={"tool_calls": [call]})
-                        catalog.select(round_tools)
-                if (pagination_attempted or empty_repair_attempted) and not calls and not (reply.content or "").strip():
+                if (synthesis_only or empty_repairs) and not calls and not (reply.content or "").strip():
                     reply = reply.model_copy(update={"content": "La lectura quedó parcial."})
                 if save_request and not reply.tool_calls:
                     if round_index == 0 and pending:
@@ -2103,7 +2102,7 @@ class Worker:
                     reporting = (len(calls) == 1 and calls[0].function.name == REPORT.function.name
                                  and not isinstance(catalog.validate(REPORT.function.name, calls[0].function.arguments), ToolResult))
                     if reporting or not calls:
-                        can_repair = (not pagination_attempted and self.budget.repairs < REPAIRS
+                        can_repair = (not synthesis_only and self.budget.repairs < REPAIRS
                                       and task_calls < 12 and not self.budget.stop_work())
                         repair_messages = messages if can_repair else None
                         if reporting:
@@ -2481,6 +2480,9 @@ class Worker:
                 if code == "CURSOR_ESTANCADO":
                     evidence["cursor_siguiente"] = None
                     evidence["continuacion"] = "cursor repetido"
+                if (COMPARE.match(user_text) and read and page_metadata and outcome == "response" and not code
+                        and evidence["cobertura"] != "parcial" and not evidence.get("truncado")):
+                    self.evidence.comparison.observe(server_name, external_name, arguments, page_metadata)
                 if not read:
                     evidence["efecto"] = ("verificado" if verified else "denegado" if code == "OPERACION_DENEGADA" else
                                           "sin ejecutar" if not started else "sin confirmación independiente"
@@ -2603,6 +2605,9 @@ class Worker:
 
             def before_call(name, arguments, remaining):
                 nonlocal uncertain_effect
+                if motor_batch and name in external and (self.operation_denied or uncertain_effect):
+                    return ToolResult("La recuperación quedó detenida por el alcance del turno.",
+                                      reuse=False, status="sin ejecutar", code="DESTINO_BLOQUEADO")
                 if name in external and self.evidence.pagination.blocked(name, arguments):
                     return ToolResult("La consulta devolvió un cursor repetido. El recorrido sigue parcial.",
                                       reuse=False, status="sin ejecutar", code="CURSOR_ESTANCADO")

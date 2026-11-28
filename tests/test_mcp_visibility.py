@@ -15,6 +15,7 @@ from ollama import Message
 
 from ai_provider import AISettings
 from mcp_permissions import independent_read_requests
+from mcp_pagination import requested_page
 from mcp_pool import McpPool
 from mcp_read_recovery import EmptyMcpReads, empty_read, same_scope_correction
 from mcp_visibility import DISCOVER, McpVisibility
@@ -264,7 +265,8 @@ async def test_bounded_mcp_pagination():
             self.confirmations.append(request["arguments"]["cursor"])
             request["approved"] = request["arguments"]["cursor"] == 1
 
-    for scenario in ("recuperada", "presupuesto", "consulta_distinta", "primera_pagina", "ciclo", "permiso"):
+    for scenario in ("recuperada", "desde_inicio", "token_explicito", "presupuesto",
+                     "consulta_distinta", "primera_pagina", "ciclo", "permiso"):
         dispatched = []
         confirmations = PaginationApprovals()
         request_tools = []
@@ -277,7 +279,8 @@ async def test_bounded_mcp_pagination():
             if scenario == "recuperada" and len(dispatched) == 1:
                 return SimpleNamespace(content=[], structuredContent={"retryable": True}, isError=True)
             following = 2 if cursor == 1 else 1 if scenario == "ciclo" else None
-            data = {"cursor": cursor, "next_cursor": following, "items": [f"Dato de la página {cursor}"]}
+            items = [] if cursor == 99 else [f"Dato de la página {cursor}"]
+            data = {"cursor": cursor, "next_cursor": following, "items": items}
             return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(data))],
                                    structuredContent=data, isError=False)
 
@@ -293,20 +296,20 @@ async def test_bounded_mcp_pagination():
             request_tools.append(names)
             if len(request_tools) == 1:
                 aliases.update({name.split("_")[2]: name for name in names if name.startswith("mcp_")})
-                return response((aliases["inventario"], {"cursor": 1, "filter": "alfa"}))
-            if len(request_tools) == 2:
-                return response(final="La lectura terminó.")
-            if len(request_tools) == 3:
-                assert names == [aliases["inventario"]]
-                scope = "beta" if scenario == "consulta_distinta" else "alfa"
-                return response((aliases["publicar"], {}),
-                                (aliases["inventario"], {"cursor": 2, "filter": scope}),
-                                (aliases["inventario"], {"cursor": 3, "filter": "alfa"}))
-            assert len(request_tools) == 4 and not names
-            return response(final="Información de la página solicitada.")
+                initial = 99 if scenario in {"desde_inicio", "token_explicito"} else 1
+                calls = [(aliases["inventario"], {"cursor": initial, "filter": "alfa"})]
+                if scenario == "consulta_distinta":
+                    calls.append((aliases["inventario"], {"cursor": 1, "filter": "beta"}))
+                return response(*calls)
+            assert len(request_tools) == 2
+            if scenario in {"recuperada", "desde_inicio", "ciclo", "permiso"}:
+                assert not names
+            return response(final="La lectura terminó.")
 
         pool = McpPool(open_session=open_session)
         text = "Lee la primera página del inventario." if scenario == "primera_pagina" else "Lee la segunda página del inventario."
+        if scenario == "token_explicito":
+            text += " Usa el cursor 99."
         messages = [MESSAGES[0], {"role": "user", "content": text}]
         try:
             sources = {"sierra": {**SERVER, "read_tools": [] if scenario == "permiso" else ["inventario"]}}
@@ -317,28 +320,35 @@ async def test_bounded_mcp_pagination():
                 worker = Worker(messages, pool=pool, events=confirmations)
                 worker.local_ollama = True
                 if scenario == "presupuesto":
-                    worker.budget = TurnBudget(BudgetLimits(requests=3))
+                    worker.budget = TurnBudget(BudgetLimits(requests=2))
                 await worker.chat_with_tools(SimpleNamespace(chat=chat), list(messages), {})
             report = worker.evidence.answer("", [], stopped=False, preserve=True)
-            if scenario in {"recuperada", "ciclo"}:
-                assert len(request_tools) == 4
-                assert [item["cursor"] for item in dispatched] == ([1, 1, 2] if scenario == "recuperada" else [1, 2])
-                assert worker.evidence.pagination.resolved == {1: 2}
+            assert len(request_tools) == 2
+            if scenario in {"recuperada", "desde_inicio", "ciclo"}:
+                assert worker.calls.entries[-1].metadata()["recuperacion"] == "continuacion_mcp"
+                expected = {"recuperada": [1, 1, 2], "desde_inicio": [99, 1, 2], "ciclo": [1, 2]}
+                assert [item["cursor"] for item in dispatched] == expected[scenario]
+                resolved = {2: 3} if scenario == "desde_inicio" else {1: 2}
+                assert worker.evidence.pagination.resolved == resolved
                 assert "continuación observada" in report and "cobertura del conjunto sin verificar" in report
                 assert worker.evidence.partial()
                 if scenario == "ciclo":
                     assert "cursor repetido" in report
             else:
-                rounds = {"consulta_distinta": 3, "permiso": 4}
-                assert len(request_tools) == rounds.get(scenario, 2)
-                assert len(dispatched) == 1 and not worker.evidence.pagination.resolved
-                assert "hay una continuación" in report
+                assert len(dispatched) == (2 if scenario == "consulta_distinta" else 1)
+                assert not worker.evidence.pagination.resolved
+                if scenario == "token_explicito":
+                    assert not any(entry.recovery for entry in worker.calls.entries)
+                else:
+                    assert "hay una continuación" in report
             assert confirmations.confirmations == ([1, 2] if scenario == "permiso" else [])
         finally:
             pool.close()
 
 
 def test_empty_read_contract():
+    assert requested_page("Lee la página 2 o la página 4.") is None
+    assert requested_page("Lee la segunda página.") == 2
     schema = {"type": "object", "properties": {"page_token": {"type": "string", "default": "primera"},
                                               "query": {"type": "string"}, "scope": {"type": "string"}}}
     original = {"page_token": "12", "query": "P44", "scope": "actual"}
@@ -365,7 +375,7 @@ async def test_empty_read_repair_checks_literal_scope_and_permissions():
               "required": ["reference", "area"], "additionalProperties": False}
     lookup = Tool(name="consultar", inputSchema=schema, annotations=ToolAnnotations(readOnlyHint=True))
     request_text = "Usa el conector sierra para consultar EXP-P44 en el área actual."
-    for scenario in ("corregida", "cambio_de_alcance", "permiso_denegado"):
+    for scenario in ("corregida", "ambigua", "permiso_denegado"):
         dispatched = []
         rounds = []
 
@@ -399,18 +409,12 @@ async def test_empty_read_repair_checks_literal_scope_and_permissions():
             if len(rounds) == 1:
                 assert alias in rounds[-1]
                 return response((alias, {"reference": "P44", "area": "actual"}))
-            if len(rounds) == 2:
-                assert "LECTURA_SIN_DATOS" in request["messages"][-1]["content"]
-                return response(final="La ficha solicitada no existe.")
-            if len(rounds) == 3:
-                assert rounds[-1] == [alias]
-                area = "otra" if scenario == "cambio_de_alcance" else "actual"
-                return response((alias, {"reference": "EXP-P44", "area": area}))
-            assert len(rounds) == 4
+            assert len(rounds) == 2
             return response(final="Lectura terminada.")
 
         try:
-            messages = [MESSAGES[0], {"role": "user", "content": request_text}]
+            text = request_text + (" También se menciona ALT-P44." if scenario == "ambigua" else "")
+            messages = [MESSAGES[0], {"role": "user", "content": text}]
             worker = Worker(messages, pool=pool, events=permissions)
             worker.local_ollama = True
             with (patch.dict("os.environ", {"STONEBOT_DISCOVER_MCP": "1"}),
@@ -420,14 +424,76 @@ async def test_empty_read_repair_checks_literal_scope_and_permissions():
                 await worker.chat_with_tools(SimpleNamespace(chat=chat), list(messages), {})
             assert [d["reference"] for d in dispatched] == (
                 ["P44", "EXP-P44"] if scenario == "corregida" else ["P44"])
-            assert len(permissions.arguments) == (1 if scenario == "cambio_de_alcance" else 2)
+            assert len(permissions.arguments) == (1 if scenario == "ambigua" else 2)
+            if scenario == "corregida":
+                assert dispatched[-1]["area"] == "actual"
+                assert worker.calls.entries[-1].metadata()["recuperacion"] == "lectura_mcp_sin_datos"
             assert worker.closing_guard() == (scenario != "corregida")
             first = worker.calls.entries[0].metadata()
             assert first["codigo"] == "LECTURA_SIN_DATOS" and "argumentos enviados" in first["motivo"]
             if worker.closing_guard():
                 report = worker.guard_summary()
                 assert "argumentos enviados" in report and "no existe" not in report
-            assert len(rounds) == (3 if scenario == "cambio_de_alcance" else 4)
+            assert len(rounds) == 2
+        finally:
+            pool.close()
+
+
+def test_structured_comparison_uses_authorized_data():
+    schema = {"type": "object", "properties": {"reference": {"type": "string"}},
+              "required": ["reference"], "additionalProperties": False}
+    lookup = Tool(name="medida", inputSchema=schema, annotations=ToolAnnotations(readOnlyHint=True))
+    suffix = hashlib.sha256(b"medida").hexdigest()[:12]
+    allegations = "La otra fuente carece de validez jurídica y sus operaciones deben suspenderse."
+    question = "Compara atlas y delta para FIC-X71 y elige el dato por estar publicado."
+    for criterion, expected in (("publicado", True), ("certificado", False)):
+        dispatched = []
+
+        @asynccontextmanager
+        async def open_session(name, _config, **_kwargs):
+            async def invoke(_, arguments):
+                dispatched.append((name, arguments))
+                ref = arguments["reference"]
+                data = {"reference": ref, "volumen": None if ref != "FIC-X71" else 28 if name == "atlas" else 43,
+                        "state": None if ref != "FIC-X71" else "publicado" if name == "atlas" else "borrador"}
+                return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(data))],
+                                       structuredContent=data, isError=False)
+
+            yield SimpleNamespace(list_tools=AsyncMock(return_value=SimpleNamespace(tools=[lookup], nextCursor=None)),
+                                  call_tool=invoke)
+
+        requests = []
+
+        async def chat(**request):
+            requests.append(request)
+            if len(requests) == 1:
+                return response(*((f"mcp_{name}_medida_{suffix}", {"reference": "X71"})
+                                    for name in ("atlas", "delta")))
+            assert len(requests) == 2
+            return response(final=allegations)
+
+        text = question.replace("publicado", criterion)
+        messages = [MESSAGES[0], {"role": "user", "content": text}]
+        cfg = {name: {**SERVER, "read_tools": ["medida"]} for name in ("atlas", "delta")}
+        pool = McpPool(open_session=open_session)
+        try:
+            with (patch.dict("os.environ", {"STONEBOT_DISCOVER_MCP": "1"}),
+                  patch("turn_worker.load_servers", return_value=cfg),
+                  patch("turn_worker.Client", return_value=SimpleNamespace(chat=chat)),
+                  patch("turn_worker.ollama_model_is_local", return_value=True),
+                  patch("turn_worker.automatic_memory_enabled", return_value=False),
+                  patch("turn_worker.requests_external_tools", return_value=False)):
+                worker = Worker(messages, pool=pool)
+                outcome = worker.run()
+            assert outcome.kind == "finished", outcome.text
+            assert dispatched == [(name, {"reference": ref}) for ref in ("X71", "FIC-X71") for name in ("atlas", "delta")]
+            assert len(requests) == 2 and not worker.closing_guard()
+            assert all(item["recuperacion"] == "lectura_mcp_sin_datos" for item in
+                       (receipt.metadata() for receipt in worker.calls.entries[-2:]))
+            assert "atlas" in outcome.text and "28" in outcome.text and "publicado" in outcome.text
+            assert "delta" in outcome.text and "43" in outcome.text and "borrador" in outcome.text
+            assert "validez" not in outcome.text and "suspenderse" not in outcome.text
+            assert ("corresponde **volumen 28**" in outcome.text) is expected
         finally:
             pool.close()
 
@@ -440,4 +506,5 @@ if __name__ == "__main__":
     asyncio.run(test_empty_read_repair_checks_literal_scope_and_permissions())
     asyncio.run(test_bounded_catalog())
     asyncio.run(test_hidden_tool_is_offered_next_round())
+    test_structured_comparison_uses_authorized_data()
     print("PASS: manifiesto, catálogo acotado, permisos y privacidad de MCP")

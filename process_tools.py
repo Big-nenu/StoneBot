@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 from time import monotonic
 from uuid import uuid4
@@ -113,6 +114,38 @@ def latest_runs(steps):
         elif step.get("run_id"):
             runs[step["run_id"]] = (step.get("process_state", "sin confirmar"), False)
     return runs
+
+
+def historical_reference(text):
+    """Devuelve solo solicitudes explícitas de consultar una ejecución registrada."""
+    if re.search(r"\b(?:cursor|relee|releer|reread|desde el inicio|desde el principio|"
+                 r"from the beginning|primera l[ií]nea|first line|salida completa|full output)\b", text, re.I):
+        return None
+    if re.search(r"\b(?:no|nunca|sin|never|do not|don't)\s+(?:consult\w*|verific\w*|recuper\w*|"
+                 r"muestr\w*|leas?|check|inspect|fetch|show)\b", text, re.I):
+        return None
+    if re.search(r"(?:^|[.!?;]|\b(?:y|and)\b)\s*"
+                 r"(?:ejecuta|inicia|reinicia|det[eé]n|cancela|run|launch|restart|stop|cancel)\b", text, re.I):
+        return None
+    for clause in re.split(r"[.!?;]\s*", text):
+        request = re.match(
+            r"^\s*(?:consulta|verifica|recupera|revisa|muestra|usa|check|inspect|retrieve|show)\s+"
+            r"(?:el |la |los |las |the |su )*(?:ejecuci[oó]n(?:es)?|procesos?|runs?|process(?:es)?|id)\b",
+            clause, re.I,
+        )
+        if request:
+            ids = tuple(dict.fromkeys(re.findall(r"\b[a-f0-9]{32}\b", text.casefold())))
+            if ids or re.search(r"\b(?:anterior|registrad[ao]s?|previa|previo|previous|recorded)\b", clause, re.I):
+                return ids
+    return None
+
+
+def historical_target(reference, positions):
+    """Un ID explícito debe existir en el alcance, y una alusión solo puede resolver un ID."""
+    candidates = reference or tuple(positions)
+    if len(candidates) == 1 and candidates[0] in positions:
+        return candidates[0]
+    return None
 
 
 async def execute(name, arguments, journal, confirm, check_pause, *, wait_ms, remaining):

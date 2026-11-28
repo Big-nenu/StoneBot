@@ -187,7 +187,8 @@ class ToolLoop:
                                         reuse=False, status="sin ejecutar", code="LIMITE_HERRAMIENTA")
                 else:
                     handler = self.tools.handlers.get(resolved, execute_tool)
-                    activity(f"El modelo solicitó {resolved}.")
+                    who = "El motor" if receipt and receipt.recovery else "El modelo"
+                    activity(f"{who} solicitó {resolved}.")
                     if before_call:
                         remaining = [item[2] for item in calls[position + 1:]
                                      if self.tools.permits(item[0]) and not isinstance(item[1], ToolResult)]
@@ -245,6 +246,7 @@ class ToolLoop:
                           codigo=result.code if isinstance(result, ToolResult) else None,
                           llamada=receipt.number if receipt else None,
                           estado_motor=receipt.state if receipt else None,
+                          **({"origen": "motor", "recuperacion": receipt.recovery} if receipt and receipt.recovery else {}),
                           evidencia_observada=result.evidence if isinstance(result, ToolResult) else None,
                           resultado=result.answer if isinstance(result, EndTurn) else result.content)
                 if isinstance(result, EndTurn):

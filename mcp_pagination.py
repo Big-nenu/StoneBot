@@ -25,17 +25,14 @@ def requested_page(text):
     page = r"(?:p[aá]gina|page)"
     if not page_continuation_allowed(text):
         return None
-    numbered = re.search(rf"\b{page}\s+([1-9][0-9]{{0,5}})\b", text, re.I)
-    if numbered:
-        return int(numbered[1])
-    for number, ordinal in enumerate(ORDINALS, 1):
-        if re.search(rf"\b(?:{ordinal})\s+{page}\b", text, re.I):
-            return number
+    goals = {int(value) for value in re.findall(rf"\b{page}\s+([1-9][0-9]{{0,5}})\b", text, re.I)}
+    goals.update(number for number, ordinal in enumerate(ORDINALS, 1)
+                 if re.search(rf"\b(?:{ordinal})\s+{page}\b", text, re.I))
     if re.search(rf"\b(?:siguiente|pr[oó]xima|next)\s+{page}\b", text, re.I):
-        return 2
+        goals.add(2)
     if re.search(rf"\b(?:todas?\s+(?:las?\s+)?|all\s+(?:the\s+)?){page}s\b", text, re.I):
-        return "all"
-    return None
+        goals.add("all")
+    return goals.pop() if len(goals) == 1 else None
 
 
 def is_cursor(value):
@@ -50,8 +47,6 @@ class Continuation:
     cursor: int | str
     origin: int
 
-    def matches(self, tool, arguments):
-        return self.tool == tool and argument_key(self.arguments) == argument_key(arguments)
 
 
 def argument_key(arguments):
