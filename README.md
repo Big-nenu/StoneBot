@@ -38,6 +38,8 @@ El ciclo admite una única revisión semántica del borrador en un chat local or
 
 Las menciones de MCP como tema de una pregunta no seleccionan por sí solas una fuente MCP. La selección explícita de web admite las herramientas web nativas locales aunque no exista un servidor web MCP. La revisión del cierre añade su instrucción al contexto del sistema de esa ronda, sin inventar un nuevo mensaje de usuario ni persistir un borrador; la solicitud real sigue siendo el objetivo.
 
+El prompt base es de propósito general: no incluye definiciones de protocolos, historia de otros proyectos ni instrucciones específicas de memoria. La identidad ordinaria ofrece los campos básicos; la identidad persistente completa conserva sus datos y el comando de consulta. Las instrucciones específicas de memoria siguen asociadas a su flujo y a las descripciones de las herramientas. La memoria no se desactiva ni se modifica.
+
 Esta revisión no reescribe los chats anteriores.
 
 ## Hoja de ruta
