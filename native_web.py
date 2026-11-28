@@ -96,21 +96,34 @@ class Page(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.hidden = 0
+        self.main_depth = 0
         self.text = []
+        self.main = []
+
+    def add(self, text):
+        if not self.hidden:
+            self.text.append(text)
+            if self.main_depth:
+                self.main.append(text)
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "noscript", "template"):
+        if tag in ("script", "style", "noscript", "template", "nav", "footer"):
             self.hidden += 1
-        if tag in ("p", "br", "li", "h1", "h2", "h3", "div"):
-            self.text.append("\n")
+        if tag == "main":
+            self.main_depth += 1
+        if tag in ("p", "br", "li", "h1", "h2", "h3", "h4", "div", "section", "article", "main"):
+            self.add("\n")
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style", "noscript", "template"):
+        if tag in ("script", "style", "noscript", "template", "nav", "footer"):
             self.hidden = max(0, self.hidden - 1)
+        if tag == "main":
+            self.main_depth = max(0, self.main_depth - 1)
+        if tag in ("p", "li", "h1", "h2", "h3", "h4", "div", "section", "article"):
+            self.add("\n")
 
     def handle_data(self, data):
-        if not self.hidden:
-            self.text.append(data)
+        self.add(data)
 
 
 def read_page(url):
@@ -118,7 +131,9 @@ def read_page(url):
     if not kind.startswith("text/plain"):
         parser = Page()
         parser.feed(body)
-        body = "\n".join(" ".join(line.split()) for line in "".join(parser.text).splitlines() if line.strip())
+        main = "".join(parser.main)
+        visible = main if main.strip() else "".join(parser.text)
+        body = "\n".join(" ".join(line.split()) for line in visible.splitlines() if line.strip())
     return {"estado": "ok", "url": final, "contenido": body[:MAX_TEXT],
             "truncado": truncated or len(body) > MAX_TEXT}
 

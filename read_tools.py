@@ -64,7 +64,10 @@ LOCAL_FILES = read_tool(
     "inspect_local_files",
     "Explora archivos y carpetas del equipo. Elige count para obtener un total, list para mostrar entradas, "
     "search para filtrar por nombre o extensión e info para consultar propiedades de una ruta. "
-    "Para ubicar una carpeta en el perfil de Windows, usa search con target perfil y entry_type folders. "
+    "Para contar carpetas usa entry_type=folders; para archivos usa files; all cuenta ambos tipos. "
+    "El resultado también distingue total_carpetas y total_archivos. "
+    "Para hallar la entrada más reciente usa list, recursive=false, sort_by=modified_desc en la carpeta concreta. "
+    "Usa las rutas conocidas del contexto antes de recorrer todo el perfil. Si no conoces la carpeta, usa search. "
     "base_rutas_relativas indica la carpeta desde la que se interpreta cada ruta_relativa. "
     "Buscar recorre las subcarpetas por defecto dentro de la raíz autorizada. Para limitar la búsqueda "
     "a esa carpeta, usa recursive=false. El resultado distingue cobertura del recorrido y lista truncada. "
@@ -72,7 +75,9 @@ LOCAL_FILES = read_tool(
     {"operation": {"type": "string", "enum": ["count", "list", "search", "info"]},
      "target": LOCAL_TARGET,
      "entry_type": {"type": "string", "enum": ["folders", "files", "all"],
-                    "description": "Tipo de entradas. Por defecto incluye archivos y carpetas."},
+                    "description": "folders = solo carpetas; files = solo archivos; all = ambos, nunca solo carpetas."},
+     "sort_by": {"type": "string", "enum": ["name", "modified_desc"],
+                 "description": "Orden del listado: name o modificación más reciente primero."},
      "recursive": {"type": "boolean", "description": "Por defecto true para search y false para las demás operaciones."},
      "name_contains": {"type": "string", "description": "Texto opcional para filtrar por nombre."},
      "extension": {"type": "string", "description": "Extensión opcional, por ejemplo pdf."}},
@@ -116,6 +121,9 @@ def local_file_request(arguments, project):
     recursive = arguments.get("recursive", operation == "search")
     query = arguments.get("name_contains", "")
     extension = arguments.get("extension", "")
+    sort_by = arguments.get("sort_by", "name")
+    if sort_by not in ("name", "modified_desc") or (sort_by != "name" and operation not in ("list", "search")):
+        raise ValueError("El orden por fecha solo se aplica a list y search.")
     if operation not in ("count", "list", "search", "info") or entry_type not in ("folders", "files", "all"):
         raise ValueError("Indica una operación y un tipo de entrada válidos.")
     if type(recursive) is not bool or not all(isinstance(value, str) for value in (target, query, extension)):
@@ -125,7 +133,7 @@ def local_file_request(arguments, project):
         raise ValueError("Para consultar propiedades, indica únicamente la ruta.")
     if extension and entry_type == "folders":
         raise ValueError("El filtro por extensión se aplica a archivos.")
-    return FileRequest(operation, path, query.strip(), extension.strip().lstrip(".").casefold(), recursive, entry_type)
+    return FileRequest(operation, path, query.strip(), extension.strip().lstrip(".").casefold(), recursive, entry_type, sort_by)
 
 
 def resolve_target(target, project):

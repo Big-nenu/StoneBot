@@ -126,7 +126,8 @@ class Evidence:
             fields["procedencia"] == "MCP" and fields.get("cobertura") == "parcial" and not fields.get("efecto")
             for _, fields, _ in self.observations)
 
-    def answer(self, text, steps, *, stopped, preserve, include_partial_excerpts=True, recovered=()):
+    def answer(self, text, steps, *, stopped, preserve, include_partial_excerpts=True, recovered=(),
+               summarize_process=False):
         process = [(fields, data) for name, fields, data in self.observations if name in PROCESS_NAMES]
         latest = {fields["id"]: fields for fields, _ in process if "id" in fields}
         reports = []
@@ -173,6 +174,13 @@ class Evidence:
                 reports.append("La operación de proceso fue denegada." if fields.get("efecto") == "denegado"
                                else "La operación de proceso quedó sin ejecutar.")
         if reports and self.process_only() and not (stopped or preserve):
+            # A confirmed, complete successful query can be explained by the model.
+            # Explicit executions, incomplete results and failed processes retain the verified report.
+            if (summarize_process and text.strip() and latest
+                    and all(fields["estado"] == "terminado" and fields["codigo"] == 0
+                            and fields.get("cobertura") == "completa" and fields.get("inicio_confirmado") is True
+                            for fields in latest.values())):
+                return text
             return "\n\n".join(dict.fromkeys(reports))
         for fields, partial in self.limitations(recovered)[-5:]:
             if partial:

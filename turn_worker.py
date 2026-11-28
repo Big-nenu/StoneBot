@@ -115,7 +115,9 @@ Resuelve el objetivo del usuario, no solo la primera acción. Si puedes responde
 Si necesitas datos del equipo o de una fuente, elige entre las herramientas realmente ofrecidas en esta ronda.
 No anuncies acceso a internet, archivos, programas ni otros servicios si no tienes una herramienta disponible para ello.
 Usa el contexto operativo para elegir rutas, comandos y argumentos; no adivines el sistema ni sus programas.
-Cuando una herramienta devuelve un error, lee la causa real y, si hay una alternativa autorizada, corrige y continúa.
+Cuando una herramienta devuelve un error o datos que no responden a la pregunta, cambia la consulta o el método y continúa si hay una alternativa autorizada.
+Para novedades técnicas, busca por nombre exacto y consulta fuentes oficiales; no entregues enlaces irrelevantes ni pidas al usuario que elija una reformulación trivial.
+Distingue el tipo de dato observado: un total de entradas no equivale al número de carpetas. Respeta la unidad, el filtro, el orden y el alcance de la herramienta.
 No repitas una acción con efectos inciertos ni intentes eludir un permiso denegado. No inventes causas de errores.
 Si el usuario aclara algo o dice que continúes, retoma el objetivo anterior cuando siga vigente.
 Si confirma una lista que ya identificaste, úsala sin pedir que la copie ni que la reformatee.
@@ -245,6 +247,7 @@ class Worker:
             else:
                 text = self.evidence.answer(text, steps, stopped=outcome.kind == "cancelled",
                                             preserve=self.task is not None or self.budget.reason is not None,
+                                            summarize_process=not effect_request(self.messages) and not effect_claim(text),
                                             recovered=recovered)
             text = self.private_answer(text)
             outcome = (replace(outcome, partial_text=text) if outcome.kind == "cancelled"

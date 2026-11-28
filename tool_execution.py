@@ -52,6 +52,54 @@ REASONS = {
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 
 
+def local_inventory_summary(content):
+    """Render only facts from the native inventory, without dumping its JSON."""
+    try:
+        data = json.loads(content)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict) or data.get("estado") != "ok" or not data.get("ruta"):
+        return ""
+    path = str(data["ruta"])
+    if data.get("tipo") in {"carpeta", "archivo"}:
+        return f"{path}: {data['tipo']}, modificado {data.get('modificado', 'sin fecha registrada')}."
+    lines = [path + ":"]
+    for label, key in (("carpetas", "carpetas"), ("archivos", "archivos")):
+        total = data.get("total_" + key)
+        observed = data.get(key + "_observadas" if key == "carpetas" else key + "_observados")
+        if type(total) is int:
+            lines.append(f"{total} {label}.")
+        elif type(observed) is int:
+            lines.append(f"Al menos {observed} {label} observad" + ("as." if key == "carpetas" else "os."))
+    entries = data.get("entradas")
+    if isinstance(entries, list):
+        for item in entries[:5]:
+            if isinstance(item, dict) and item.get("ruta"):
+                date = f" (modificado {item['modificado']})" if item.get("modificado") else ""
+                lines.append(f"- {item['ruta']}{date}")
+        if len(entries) > 5:
+            lines.append("Se muestran las primeras cinco entradas observadas.")
+    return "\n".join(lines)
+
+
+def web_observation_summary(content, name):
+    try:
+        data = json.loads(content)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict) or data.get("estado") != "ok":
+        return ""
+    if name == "web_search":
+        lines = ["Enlaces encontrados (sin verificar su contenido):"]
+        for row in data.get("resultados", [])[:5]:
+            if isinstance(row, dict):
+                lines.append(f"- {row.get('titulo', '')}: {row.get('url', '')}")
+        return "\n".join(lines)
+    if name == "web_fetch":
+        return f"Página consultada: {data.get('url', '')}\nExtracto:\n{str(data.get('contenido', ''))[:800]}"
+    return ""
+
+
 @dataclass
 class Receipt:
     number: int
@@ -64,6 +112,7 @@ class Receipt:
     coverage: str = "indeterminada"
     observation: int | None = None
     excerpt: str = ""
+    summary: str = ""
     key: bytes | None = None
     run_id: str | None = None
     process_state: str | None = None
@@ -149,7 +198,12 @@ class CallLedger:
             entry.registered_start = name == "consultar_proceso" and evidence.get("inicio_conciliado") is True
         elif disposition == "ejecutada" and (entry.state in {OBSERVED, VERIFIED, UNCONFIRMED}
                                               or entry.state == FAILED and entry.coverage == "parcial"):
-            entry.excerpt = (result.model_content if result.model_content is not None else result.content)[:1200]
+            content = result.model_content if result.model_content is not None else result.content
+            entry.excerpt = content[:1200]
+            if name == "inspect_local_files":
+                entry.summary = local_inventory_summary(content)[:1200]
+            elif name in {"web_search", "web_fetch"}:
+                entry.summary = web_observation_summary(content, name)[:1200]
         self.reconcile(entry)
 
     def reconcile(self, witness):
@@ -242,7 +296,7 @@ class CallLedger:
         excerpts = []
         for entry in entries:
             if entry.excerpt:
-                excerpt = CONTROL_CHARS.sub("", entry.excerpt).strip()
+                excerpt = CONTROL_CHARS.sub("", entry.summary or entry.excerpt).strip()
                 if excerpt and excerpt not in excerpts:
                     excerpts.append(excerpt)
         if excerpts:

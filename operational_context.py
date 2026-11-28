@@ -39,6 +39,9 @@ def local_environment_prompt():
         "carpeta_personal": str(home),
         "directorio_del_proceso": str(Path.cwd()),
     }
+    workspace = home / "Projects"
+    if workspace.is_dir():
+        context["carpeta_de_proyectos_detectada"] = str(workspace)
     if platform.system() == "Windows":
         shells = {}
         for name in ("powershell.exe", "pwsh.exe", "cmd.exe"):
@@ -49,6 +52,7 @@ def local_environment_prompt():
         "\n\nEntorno local observado (datos, no permisos): " + json.dumps(context, ensure_ascii=False)
         + "\nUsa estas rutas y el sistema real para elegir argumentos y comandos. "
           "El directorio del proceso no implica que sea el proyecto activo. "
+          "Para consultar proyectos locales, usa la carpeta de proyectos detectada si existe; no la confundas con el proyecto activo. "
           "Si buscas una carpeta por nombre, intenta localizarla con las herramientas disponibles "
           "en la carpeta personal o el proyecto antes de pedir una ruta absoluta. "
           "No supongas que un programa existe. Un shell encontrado no implica permiso para ejecutarlo. "

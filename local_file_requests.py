@@ -1,4 +1,5 @@
 """Solicitudes y resultados de la exploración local."""
+import heapq
 import re
 import stat
 from dataclasses import dataclass, replace
@@ -33,6 +34,7 @@ class FileRequest:
     extension: str = ""
     recursive: bool = False
     entry_type: str = "all"
+    sort_by: str = "name"
 
 
 def request_path(text):
@@ -125,10 +127,11 @@ def inspect_path(service, request, check_pause):
                 "tamaño_bytes": None if directory else info.st_size, "modificado": modified}
 
     results = []
-    total = 0
+    total = folders = files = 0
+    recent = []
 
     def collect(entry, _info, directory):
-        nonlocal total
+        nonlocal total, folders, files
         if ((request.entry_type == "folders" and not directory)
             or (request.entry_type == "files" and directory)
             or request.query.casefold() not in entry.name.casefold()
@@ -136,18 +139,30 @@ def inspect_path(service, request, check_pause):
         ):
             return False
         total += 1
+        folders += int(directory)
+        files += int(not directory)
         if request.operation == "count":
             return False
-        if len(results) < RESULT_LIMIT:
+        if request.sort_by == "modified_desc" or len(results) < RESULT_LIMIT:
             relative = str(entry.relative_to(path))
             item = {"ruta": relative, "ruta_relativa": relative, "tipo": "carpeta" if directory else "archivo"}
             if not directory:
                 item["tamaño_bytes"] = _info.st_size
-            results.append(item)
+            if request.sort_by == "modified_desc":
+                item["modificado"] = datetime.fromtimestamp(_info.st_mtime).astimezone().isoformat(timespec="seconds")
+                candidate = (_info.st_mtime_ns, relative, item)
+                if len(recent) < RESULT_LIMIT:
+                    heapq.heappush(recent, candidate)
+                else:
+                    heapq.heappushpop(recent, candidate)
+            else:
+                results.append(item)
         return False
 
     _, skipped, partial = service.scan(path, request.recursive, check_pause, collect)
     incomplete = bool(partial or skipped)
+    if request.sort_by == "modified_desc":
+        results = [item for _, _, item in sorted(recent, reverse=True)]
     truncated = request.operation != "count" and len(results) < total
     evidence = {"ruta": str(path), "operacion": request.operation,
                 "filtro_nombre": request.query or None, "filtro_extension": request.extension or None,
@@ -155,9 +170,17 @@ def inspect_path(service, request, check_pause):
                 "coincidencias_observadas": total, "recursivo": request.recursive,
                 "cobertura": "parcial" if incomplete else "completa", "parcial": incomplete or truncated,
                 "truncado": truncated, "cursor_siguiente": None, "límite_alcanzado": partial, "omitidas": skipped}
+    if request.entry_type in ("all", "folders"):
+        evidence["carpetas_observadas"] = folders
+        evidence["total_carpetas"] = None if incomplete else folders
+    if request.entry_type in ("all", "files"):
+        evidence["archivos_observados"] = files
+        evidence["total_archivos"] = None if incomplete else files
     if request.operation != "count":
         evidence["base_rutas_relativas"] = str(path)
-        evidence["entradas"] = sorted(results, key=lambda item: item["ruta"].casefold())
+        evidence["orden"] = request.sort_by
+        evidence["entradas"] = results if request.sort_by == "modified_desc" else sorted(
+            results, key=lambda item: item["ruta"].casefold())
     return evidence
 
 

@@ -30,6 +30,19 @@ def test_scan(root):
     assert found["recursivo"] and found["total"] == 2 and found["cobertura"] == "completa"
     assert {item["tamaño_bytes"] for item in found["entradas"]} == {0, 3}
     assert search(recursive=False)["total"] == 1
+    direct = inspect_path(service, local_file_request({"operation": "count", "target": str(root)}, None), lambda: None)
+    assert direct["total"] == 2 and direct["total_carpetas"] == 1 and direct["total_archivos"] == 1
+    newest = root / "newest"
+    newest.mkdir()
+    import os
+    os.utime(newest, (1900000000, 1900000000))
+    try:
+        with patch("local_file_requests.RESULT_LIMIT", 1):
+            ordered = inspect_path(service, local_file_request({"operation": "list", "target": str(root),
+                "entry_type": "folders", "sort_by": "modified_desc"}, None), lambda: None)
+            assert ordered["entradas"][0]["ruta"] == "newest" and ordered["orden"] == "modified_desc"
+    finally:
+        newest.rmdir()
     with patch("local_file_requests.RESULT_LIMIT", 1):
         result = search()
         assert result["cobertura"] == "completa" and result["total"] == 2

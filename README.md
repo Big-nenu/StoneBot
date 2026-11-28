@@ -32,6 +32,8 @@ El chat local ordinario con Ollama verificado ofrece ahora lectura de texto UTF-
 
 Las herramientas web nativas requieren autorización por petición, admiten HTTPS público sin credenciales, no ejecutan JavaScript ni siguen redirecciones a otro dominio, y no se ofrecen tras una lectura privada en el turno. La búsqueda usa la RSS público de Bing, que puede devolver errores o limitar resultados; no es una API garantizada. Los enlaces exactos del usuario pueden abrirse sin MCP si el modelo es local verificado. Los conectores web existentes siguen disponibles.
 
+La validación con Nemotron real detectó problemas de interpretación y alcance que no aparecían en las pruebas simuladas. El inventario separa archivos y carpetas, admite ordenar por modificación, y el contexto detecta la carpeta Projects cuando existe. Las consultas de procesos exitosos y completos pueden conservar la síntesis natural del modelo; las ejecuciones explícitas y los estados no confirmados mantienen sus comprobaciones. Los cierres parciales del inventario y la web presentan observaciones legibles en lugar del JSON. La extracción web prioriza el contenido principal cuando está disponible. Las omisiones siguen impidiendo afirmar cobertura total.
+
 Esta revisión no reescribe los chats anteriores.
 
 ## Hoja de ruta
