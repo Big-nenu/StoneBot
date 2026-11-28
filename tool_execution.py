@@ -7,6 +7,8 @@ import json
 import re
 from secrets import token_bytes
 
+from read_tools import LOCAL_READ_BLOCKS
+
 
 OBSERVED = "observada"
 VERIFIED = "verificada"
@@ -36,6 +38,7 @@ LABELS = {
 SAFE = {OBSERVED, VERIFIED, REUSED, CONTROL}
 RECOVERABLE = {FAILED, UNCONFIRMED, "en_curso"}
 REASONS = {
+    **LOCAL_READ_BLOCKS,
     "SIN_DESPACHO": "el turno cambió de recorrido o terminó antes del despacho",
     "LIMITE_PROPUESTAS": "el presupuesto de admisión descartó la propuesta",
     "LIMITE_HERRAMIENTA": "el presupuesto impidió el despacho",
@@ -209,6 +212,8 @@ class CallLedger:
             if entry.kind == "control":
                 continue
             status = entry.label()
+            if entry.code in LOCAL_READ_BLOCKS:
+                status += " · " + LOCAL_READ_BLOCKS[entry.code]
             if entry.recovered_by:
                 status += f" · recuperada por la llamada {entry.recovered_by}"
             if entry.coverage == "parcial":
@@ -236,7 +241,7 @@ def execution_state(name, result, disposition, step):
         return LIMIT
     if code in {"ARGUMENTOS_INVALIDOS", "ESQUEMA_NO_DISPONIBLE"}:
         return "invalida"
-    if code == "OPERACION_DENEGADA" or evidence.get("efecto") == "denegado":
+    if code in LOCAL_READ_BLOCKS or code == "OPERACION_DENEGADA" or evidence.get("efecto") == "denegado":
         return "denegada"
     if (disposition == "omitida" or status == "sin ejecutar" or evidence.get("efecto") == "sin ejecutar"
             or step and step.get("effect") and step["status"] == "sin ejecutar"):

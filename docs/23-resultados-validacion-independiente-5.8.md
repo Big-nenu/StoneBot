@@ -49,3 +49,5 @@ El cierre rotula `sector\ficha.ink` y `sector\anexo\ficha.ink` como rutas relati
 - **Verificación automatizada y paridad.** Cumplidas para `547f191` mediante las 38 suites de Windows, la paridad Desktop–CLI con proveedor simulado y la comprobación previa de la regresión MCP. Se reutilizaron las evidencias de la revisión funcional fijada. [Verificación automatizada](21-recuperacion-determinista-5.8.md#verificación-automatizada) · [Verificación previa del protocolo](22-validacion-independiente-definitiva-5.8.md#verificación-previa)
 
 La evidencia justifica revisar la fundamentación de rutas relativas en el cierre y conservar la causa estructurada de las denegaciones locales al informar el bloqueo. Esta revisión de resultados conserva el motor y el prompt. Los casos de esta campaña quedan archivados para diagnóstico y su calificación permanece asociada a las revisiones que los produjeron.
+
+La [revisión de las causas y la validación focal preparada](24-fundamentacion-rutas-y-bloqueos-5.8.md) documenta el ajuste del núcleo posterior a la campaña.

@@ -461,6 +461,7 @@ Después de una llamada, el catálogo del agente conserva las operaciones compat
 | Qué muestra SB sobre los sueños y las notas de SW | [`stonewave_activity.py`](stonewave_activity.py). La conexión MCP está en [`stonewave_memory.py`](stonewave_memory.py) y los ajustes en [`stonewave_settings_ui.py`](stonewave_settings_ui.py). |
 | Servidores MCP, permisos o skills | [`mcp_client.py`](mcp_client.py) para servidores, [`mcp_permissions.py`](mcp_permissions.py) para permisos y [`local_skills.py`](local_skills.py) para skills. |
 | Recuperación de procesos históricos, consultas vacías y continuaciones MCP | [Diseño y validación del núcleo compartido](docs/21-recuperacion-determinista-5.8.md). |
+| Rutas relativas y motivo de un bloqueo de archivos locales | [Contratos y validación focal](docs/24-fundamentacion-rutas-y-bloqueos-5.8.md). |
 | Pausar, reanudar o registrar el avance de un encargo | [`tasks.py`](tasks.py) para su estado y [`turn_worker.py`](turn_worker.py) para su ejecución. |
 
 ## Prototipo anterior con memoria local (15 de noviembre de 2026)

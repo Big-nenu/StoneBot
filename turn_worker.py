@@ -53,7 +53,8 @@ from mcp_pagination import NEXT_FIELDS, is_cursor, page_continuation_allowed, re
 from mcp_read_recovery import EmptyMcpReads, empty_read
 from mcp_permissions import allowed, independent_read_arguments, independent_read_requests, permission_signature, remember, safe_read
 from read_tools import (
-    LOCAL_FILES, MAX_OFFSET, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES, ReadTool, local_file_request, project_file_path,
+    LOCAL_FILES, LOCAL_READ_BLOCKS, MAX_OFFSET, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES,
+    LocalReadDenied, ReadTool, local_file_request, local_read_error, project_file_path,
     project_read_tools, project_text_for_model, read_result, resolve_target,
 )
 from request_routing import (
@@ -889,12 +890,12 @@ class Worker:
             self.check_pause()
             if not request["approved"]:
                 self.operation_denied = True
-                raise IsolationError("La operación fue denegada.")
+                raise LocalReadDenied("La operación fue denegada.")
             files = LocalFiles(load_file_settings())
             files.check(path)
             mode = files.mode(operation)
         if mode not in {"allow", "ask"}:
-            raise IsolationError(f"La operación «{OPERATIONS[operation]}» está denegada en Archivos locales.")
+            raise LocalReadDenied(f"La operación «{OPERATIONS[operation]}» está denegada en Archivos locales.")
         return files
 
     def project_file_request(self, arguments):
@@ -918,7 +919,7 @@ class Worker:
             self.events.activity(f"Leyendo archivo del proyecto · {relative}")
             content, revision = await asyncio.to_thread(files.read_text, path, offset, PAGE_CHARS + 1)
         except (ValueError, IsolationError) as exc:
-            return read_result(estado="error", mensaje=str(exc)), None
+            return local_read_error(exc), None
         except OSError:
             return read_result(estado="error", mensaje="No pude abrir el archivo del proyecto."), None
         has_more = len(content) > PAGE_CHARS
@@ -1020,7 +1021,7 @@ class Worker:
             evidence = await asyncio.to_thread(inspect_path, files, request, self.check_pause)
             self.check_pause()
         except (ValueError, IsolationError) as exc:
-            return read_result(estado="error", mensaje=str(exc))
+            return local_read_error(exc)
         except OSError:
             return read_result(estado="error", mensaje="No pude consultar la ruta. Comprueba que exista y sea accesible.")
         return read_result(estado="ok", **evidence)
@@ -1057,17 +1058,19 @@ class Worker:
             root, top, files, folders, skipped, limited = await self.ranked_inventory(folder, count, recursive, hidden)
             self.check_pause()
         except (ValueError, IsolationError) as exc:
-            return read_result(estado="error", mensaje=str(exc))
+            return local_read_error(exc)
         except OSError:
             return read_result(estado="error", mensaje="No pude consultar la carpeta indicada.")
         partial = bool(skipped or limited)
         self.observe_ranking("local", "parcial" if partial else "completo", skipped)
-        return read_result(estado="ok", ruta=str(root), archivos=files, carpetas=folders, parcial=partial,
+        return read_result(estado="ok", ruta=str(root), base_rutas_relativas=str(root), archivos=files, carpetas=folders, parcial=partial,
                            cobertura="parcial" if partial else "completa", recursivo=recursive,
                            límite_ranking=count, archivos_observados=files, total=None if partial else files,
                            truncado=False, cursor_siguiente=None,
                            omitidas=skipped, límite_alcanzado=limited, sin_ocultos=hidden,
-                           entradas=[{"nombre": Path(path).name, "ruta": path, "tamaño_bytes": size} for size, path in top])
+                           entradas=[{"nombre": Path(path).name, "ruta": path,
+                                      "ruta_relativa": str(Path(path).relative_to(root)), "tamaño_bytes": size}
+                                     for size, path in top])
 
     async def read_project_link(self, link, entry, config, arguments):
         if arguments:
@@ -2204,8 +2207,11 @@ class Worker:
                 else:
                     result = await tool.execute(arguments)
                 model_content = project_text_for_model(result) if name == PROJECT_FILE.function.name else None
-                return ToolResult(result, status="error de lectura" if json.loads(result).get("estado") == "error"
-                                  else "respuesta recibida", model_content=model_content)
+                data = json.loads(result)
+                code = data.get("codigo")
+                return ToolResult(result, status="error de lectura" if data.get("estado") == "error"
+                                  else "respuesta recibida", model_content=model_content,
+                                  code=code if code in LOCAL_READ_BLOCKS else None)
 
             async def execute_activity(name, arguments):
                 nonlocal registered_read_started

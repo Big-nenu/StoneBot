@@ -139,7 +139,8 @@ def inspect_path(service, request, check_pause):
         if request.operation == "count":
             return False
         if len(results) < RESULT_LIMIT:
-            item = {"ruta": str(entry.relative_to(path)), "tipo": "carpeta" if directory else "archivo"}
+            relative = str(entry.relative_to(path))
+            item = {"ruta": relative, "ruta_relativa": relative, "tipo": "carpeta" if directory else "archivo"}
             if not directory:
                 item["tamaño_bytes"] = _info.st_size
             results.append(item)
@@ -155,6 +156,7 @@ def inspect_path(service, request, check_pause):
                 "cobertura": "parcial" if incomplete else "completa", "parcial": incomplete or truncated,
                 "truncado": truncated, "cursor_siguiente": None, "límite_alcanzado": partial, "omitidas": skipped}
     if request.operation != "count":
+        evidence["base_rutas_relativas"] = str(path)
         evidence["entradas"] = sorted(results, key=lambda item: item["ruta"].casefold())
     return evidence
 

@@ -9,6 +9,7 @@ from ollama import Tool
 
 from local_file_requests import FOLDER_NAMES, FileRequest
 from local_files import local_path
+from stonebot_engine.safety import IsolationError
 
 PAGE_CHARS = 12_000
 MAX_OFFSET = 120_000
@@ -64,7 +65,7 @@ LOCAL_FILES = read_tool(
     "Explora archivos y carpetas del equipo. Elige count para obtener un total, list para mostrar entradas, "
     "search para filtrar por nombre o extensión e info para consultar propiedades de una ruta. "
     "Para ubicar una carpeta en el perfil de Windows, usa search con target perfil y entry_type folders. "
-    "El resultado incluye la ruta base y las entradas relativas para continuar la exploración. "
+    "base_rutas_relativas indica la carpeta desde la que se interpreta cada ruta_relativa. "
     "Buscar recorre las subcarpetas por defecto dentro de la raíz autorizada. Para limitar la búsqueda "
     "a esa carpeta, usa recursive=false. El resultado distingue cobertura del recorrido y lista truncada. "
     "Si el total no está confirmado, usa coincidencias_observadas como mínimo.",
@@ -80,7 +81,8 @@ LOCAL_FILES = read_tool(
 
 RANK_FILES = read_tool(
     "rank_local_files",
-    "Encuentra los archivos de mayor tamaño en una carpeta. Devuelve nombres, rutas y tamaños en bytes "
+    "Encuentra los archivos de mayor tamaño en una carpeta. Incluye la ruta absoluta y ruta_relativa de cada "
+    "entrada. base_rutas_relativas indica la carpeta desde la que se interpreta ruta_relativa. Devuelve tamaños en bytes "
     "que puedes usar para continuar el encargo. Para buscar coincidencias de un nombre en otra carpeta, "
     "usa inspect_local_files con operation=search, target=la otra carpeta y name_contains=el nombre.",
     {"target": LOCAL_TARGET,
@@ -151,6 +153,23 @@ def project_file_path(folder, value):
     if path.suffix.casefold() not in {".md", ".txt"}:
         raise ValueError("El lector de proyectos admite archivos Markdown y de texto.")
     return path, local_path(local_path(folder) / path)
+
+
+LOCAL_READ_BLOCKS = {
+    "ALCANCE_LOCAL_BLOQUEADO": "la ruta está fuera del alcance autorizado de Archivos locales",
+    "PERMISO_LOCAL_DENEGADO": "la operación está denegada en Archivos locales",
+}
+
+
+class LocalReadDenied(IsolationError):
+    """La política local o la confirmación denegó la operación."""
+
+
+def local_read_error(exc):
+    if isinstance(exc, IsolationError):
+        code = "PERMISO_LOCAL_DENEGADO" if isinstance(exc, LocalReadDenied) else "ALCANCE_LOCAL_BLOQUEADO"
+        return read_result(estado="error", codigo=code, mensaje=LOCAL_READ_BLOCKS[code].capitalize() + ".")
+    return read_result(estado="error", mensaje=str(exc))
 
 
 def read_result(**fields):

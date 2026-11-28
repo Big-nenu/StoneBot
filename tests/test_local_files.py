@@ -21,9 +21,11 @@ import app
 import mcp_client
 import turn_worker
 from ai_provider import AISettings, OpenRouter
+from cli_turn_runner import trace_payload
+from engine_harness import FakeModel, call, reply, run_turn
 from appearance import load_appearance
 from local_file_requests import FOLDER_NAMES
-from local_files import LocalFiles, MODES, OPERATIONS, RESULT_HEADER, load_settings, save_settings
+from local_files import FileSettings, LocalFiles, MODES, OPERATIONS, RESULT_HEADER, load_settings, save_settings
 from local_files_ui import LocalFilesDialog
 from tasks import new_task
 
@@ -239,7 +241,8 @@ async def check_agent_files(root, live_model=None):
             result = json.loads(last["content"])
             if "entradas" in result:
                 found, = result["entradas"]
-                assert found["ruta"] == "informe.pdf"
+                assert found["ruta"] == found["ruta_relativa"] == "informe.pdf"
+                assert result["base_rutas_relativas"] == str(downloads)
                 return tool_call(operation="info", target=str(Path(result["ruta"]) / found["ruta"]))
             assert result["tamaño_bytes"] == 3
             return model_answer("El PDF pesa 3 bytes.")
@@ -369,6 +372,64 @@ def check_ranking_chat(root, live_model=None):
     print(f"PASS: chat normal ({live_model or 'simulado'}), ranking seguido de búsqueda en otra carpeta.")
 
 
+
+def check_local_grounding(root):
+    base = root / "almacen" / "interior"
+    sub = base / "lateral"
+    sub.mkdir(parents=True)
+    (base / "medida.dat").write_bytes(b"a")
+    (sub / "medida.dat").write_bytes(b"bbb")
+    blocked = root / "reservado-privado"
+    blocked.mkdir()
+    private_file = blocked / "clave-sintetica.dat"
+    private_file.write_bytes(b"contenido privado")
+    profile = root / "perfil"
+    modes = dict.fromkeys(OPERATIONS, "allow")
+
+    def worker(trace=None):
+        return turn_worker.Worker([{"role": "system", "content": "Simulación"},
+                                   user("Consulta los archivos locales solicitados.")], trace=trace)
+
+    async def inventory():
+        active = worker()
+        listing = json.loads(await active.inspect_local_files(
+            {"operation": "search", "target": str(base), "name_contains": "medida.dat"}))
+        ranking = json.loads(await active.rank_local_files(
+            {"target": str(base), "limit": 2, "recursive": True}))
+        expected = {str(Path("lateral") / "medida.dat"): 3, "medida.dat": 1}
+        for data in (listing, ranking):
+            assert data["base_rutas_relativas"] == str(base) and data["cobertura"] == "completa"
+            assert {item["ruta_relativa"]: item["tamaño_bytes"] for item in data["entradas"]} == expected
+        assert all(item["ruta"] == str(base / item["ruta_relativa"]) for item in ranking["entradas"])
+
+    with patch.object(turn_worker, "load_file_settings", return_value=FileSettings(modes)):
+        asyncio.run(inventory())
+
+    for mode, target, exclusions, code, reason in (
+        ("allow", private_file, (blocked,), "ALCANCE_LOCAL_BLOQUEADO", "fuera del alcance autorizado"),
+        ("deny", base / "medida.dat", (), "PERMISO_LOCAL_DENEGADO", "la operación está denegada"),
+        ("ask", base / "medida.dat", (), "PERMISO_LOCAL_DENEGADO", "la operación está denegada"),
+        ("allow", base / "inexistente.dat", (), None, None),
+    ):
+        traces = []
+        active = worker(lambda event, **fields: traces.append(trace_payload(event, fields)))
+        model = FakeModel(call("inspect_local_files", operation="info", target=str(target)),
+                          reply("La lectura fue un éxito y los datos se enviaron."))
+        with (patch.object(turn_worker, "load_file_settings",
+                           return_value=FileSettings({**modes, "info": mode}, exclusions)),
+              patch.object(turn_worker, "parse_request", return_value=None)):
+            result = run_turn(active, model, profile).result
+        assert result.kind == "finished" and "lectura fue un éxito" not in result.text, result
+        assert "clave-sintetica.dat" not in result.text and str(target) not in json.dumps(traces)
+        receipt, = active.calls.entries
+        assert receipt.code == code
+        if reason:
+            assert reason in result.text and receipt.state == "denegada", result.text
+        else:
+            assert "fuera del alcance autorizado" not in result.text and receipt.state == "fallida"
+
+
+
 if __name__ == "__main__":
     qt = QApplication([])
     with TemporaryDirectory() as directory:
@@ -378,6 +439,7 @@ if __name__ == "__main__":
             check_dialog(root)
             asyncio.run(check_agent_files(root))
             check_ranking_chat(root)
+            check_local_grounding(root / 'fundamentacion')
             if sys.argv[1:2] == ["--live"]:
                 with TemporaryDirectory() as live:
                     model = sys.argv[2] if len(sys.argv) > 2 else app.MODEL
