@@ -1,6 +1,6 @@
 # Plan del paso 5 · Comportamiento agéntico de StoneBot
 
-- **Estado** — Pasos 5.1, 5.2, 5.2.1, 5.3A, 5.4, 5.6, 5.5 y 5.7 implementados. 5.3B aplazado tras revisar la evidencia. 5.8 cerrado sobre `1edf03c` con la evaluación independiente y las regresiones focales conciliadas.
+- **Estado** — Pasos 5.1, 5.2, 5.2.1, 5.3A, 5.4, 5.6, 5.5 y 5.7 implementados. 5.3B aplazado tras revisar la evidencia. 5.8 cerrado sobre `1edf03c` con la evaluación independiente y las regresiones focales conciliadas. El PR #2 integra ese núcleo en `main`. [Verificación de la consolidación](28-consolidacion-nucleo.md)
 - **Fecha** — 27 de noviembre de 2026.
 - **Base** — `refactor/stonebot-core` en `307b40a`, con los pasos 0 a 4 completados.
 - **Objetivo** — Que un turno normal pueda descubrir recursos, ejecutar pasos autorizados, recuperarse de fallos y entregar una respuesta comprobable. StoneBot CLI servirá para medir los cambios con Nemotron y Qwen. Desktop y CLI seguirán usando el mismo `ChatSession`, `Worker` y `ToolLoop`.
