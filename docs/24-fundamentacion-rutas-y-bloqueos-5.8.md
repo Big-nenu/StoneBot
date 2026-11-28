@@ -72,4 +72,4 @@ Write-Host "Resultados en $destino"
 
 ## Verificación automatizada
 
-Pasaron las 38 suites de Windows y la paridad Desktop–CLI con proveedor simulado. Se comprobó la sintaxis del bloque de PowerShell y que el selector emite doce registros simulados, seis por caso. El prompt compartido coincide con el de `d9cd401`. La validación focal con ambos modelos queda pendiente.
+Pasaron las 38 suites de Windows y la paridad Desktop–CLI con proveedor simulado. Se comprobó la sintaxis del bloque de PowerShell y que el selector emite doce registros simulados, seis por caso. El prompt compartido coincide con el de `d9cd401`. La [conciliación de la validación focal](25-conciliacion-focal-y-decision-5.8.md) confirma los doce resultados y documenta el recorrido de ranking que queda por verificar.

@@ -185,6 +185,8 @@ El núcleo registra cada propuesta de herramienta del modelo con su estado, cód
 
 El protocolo de 5.8 incluye un lanzador de PowerShell para comparar revisiones con Nemotron y Qwen, además de una vista previa que muestra qué casos ejecutará cada bloque. [Preparación de la evaluación](docs/14-decision-5.3B-y-preparacion-5.8.md)
 
+5.8 alcanzó el umbral reservado de la evaluación independiente. La regresión focal confirmó la comunicación de bloqueos y las rutas de la búsqueda local. El cierre queda pendiente de comprobar el recorrido con ranking en modelos reales. [Conciliación y decisión](docs/25-conciliacion-focal-y-decision-5.8.md)
+
 El núcleo valida cada llamada contra el catálogo de la ronda y el esquema de la herramienta antes de solicitar permisos. Las lecturas MCP verificadas admiten un reintento acotado ante fallos transitorios. `--verbose` registra el motivo del reintento y distingue validación, denegación, reutilización e incertidumbre. [Validación y recuperación](docs/10-validacion-recuperacion.md)
 
 Desktop y CLI usan el mismo presupuesto por turno. Puedes configurar peticiones, tiempo activo y llamadas mediante `STONEBOT_TURN_CHAT_*` y `STONEBOT_TURN_TASK_*`. El tiempo de autorización se registra aparte y `--verbose` muestra los contadores, el motivo de cierre y el estado de la evidencia. [Presupuesto y cierre](docs/11-presupuesto-cierre.md)

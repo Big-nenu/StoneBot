@@ -17,7 +17,7 @@ En la rama `codex/stonebot-tool-loop`, las fases 1 a 5 tienen implementación ha
 
 La fase 6 está integrada en el chat ordinario con historial y Ollama local. El adaptador de `process_tools.py` conecta el registro de herramientas, el permiso de Qt y el diario. El diario conserva el ID antes del lanzamiento y confirma cada página junto con su cursor. El supervisor de `managed_process.py` crea el programa suspendido, lo incorpora al Job de Windows y lo pone en marcha. El Job incluye los descendientes. El supervisor conserva la salida y el código del programa principal y confirma la cancelación al vaciarse el árbol. Si pierde contacto con el supervisor, SB indica «sin confirmar».
 
-La evaluación del agente del paso 5.8 comparó `547f191` con `31c5071`. Ambos modelos alcanzaron la meta reservada. El cierre queda pendiente por fundamentación de rutas relativas y comunicación de bloqueos de alcance. [Resultados y criterios de aceptación](23-resultados-validacion-independiente-5.8.md)
+La evaluación del agente del paso 5.8 comparó `547f191` con `31c5071`. Ambos modelos alcanzaron la meta reservada. La regresión focal de `1edf03c` acredita el motivo de los bloqueos y las rutas de la búsqueda local. Queda pendiente comprobar las rutas en el cierre con ranking. [Resultados independientes](23-resultados-validacion-independiente-5.8.md) · [Decisión tras la regresión focal](25-conciliacion-focal-y-decision-5.8.md)
 
 ## Validación
 
