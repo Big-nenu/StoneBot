@@ -124,6 +124,7 @@ class History:
             rows = conn.execute("""
                 WITH observations AS (
                     SELECT step.value ->> '$.tool' AS tool, step.value ->> '$.run_id' AS dispatched,
+                           step.value ->> '$.status' AS status,
                            CASE WHEN json_valid(step.value ->> '$.result')
                                 THEN step.value ->> '$.result' END AS page
                     FROM message m JOIN chat_execution e ON e.message_id=m.id,
@@ -134,7 +135,7 @@ class History:
                 SELECT COALESCE(dispatched, page ->> '$.id') AS run_id,
                        MAX(CASE WHEN page ->> '$.salida' != '' THEN page ->> '$.cursor' ELSE 0 END)
                 FROM observations GROUP BY run_id
-                HAVING MAX(tool='iniciar_proceso' AND dispatched IS NOT NULL)
+                HAVING MAX(tool='iniciar_proceso' AND dispatched IS NOT NULL AND COALESCE(status, '') != 'sin ejecutar')
             """, (chat_id, json.dumps(scope, ensure_ascii=False))).fetchall()
         return dict(rows)
 

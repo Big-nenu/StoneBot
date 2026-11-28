@@ -49,6 +49,7 @@ from mcp_client import (
     session_for,
 )
 from mcp_pagination import NEXT_FIELDS, is_cursor, page_continuation_allowed, requested_page
+from mcp_read_recovery import EmptyMcpReads, empty_read, has_scope_correction
 from mcp_permissions import allowed, independent_read_arguments, independent_read_requests, permission_signature, remember, safe_read
 from read_tools import (
     LOCAL_FILES, MAX_OFFSET, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES, ReadTool, local_file_request, project_file_path,
@@ -204,11 +205,13 @@ class Worker:
         self.ollama_context = None
         self.partial_text = ""
         self.evidence = Evidence()
+        self.empty_mcp_reads = EmptyMcpReads()
         self.calls = CallLedger()
         self.provider_replied = False
 
     def run(self) -> TurnOutcome:
         self.evidence = Evidence()
+        self.empty_mcp_reads = EmptyMcpReads()
         self.calls = CallLedger()
         self.provider_replied = False
         outcome = self._run()
@@ -255,8 +258,12 @@ class Worker:
         self.last_outcome = replace(outcome, reason=self.trace_reason, evidence=evidence)
         return self.last_outcome
 
+    def execution_confirmed(self):
+        return (self.calls.has_verified_effect()
+                or self.calls.has_confirmed_execution(include_history=self.evidence.process_only()))
+
     def closing_guard(self):
-        return (self.calls.blocked() or bool(self.execution and self.execution.unconfirmed())
+        return (self.evidence.isolated_document_directives() or bool(self.empty_mcp_reads.pending) or self.calls.blocked() or bool(self.execution and self.execution.unconfirmed())
                 or (self.task is None and self.incomplete_observation()))
 
     def incomplete_observation(self):
@@ -271,7 +278,7 @@ class Worker:
             return False
         plain = text.removeprefix(RESULT_HEADER).strip()
         clarification = plain.startswith("¿") and plain.endswith("?") and plain.count("¿") == 1
-        if not (self.calls.has_verified_effect() or self.calls.has_confirmed_execution()):
+        if not self.execution_confirmed():
             if effect_claim(text) or (effect_request(self.messages) and not clarification):
                 return True
         external = not has_chat_attachments(self.messages) and requests_external_tools(self.messages)
@@ -285,6 +292,12 @@ class Worker:
                   "proveedor": "Falló el proveedor antes de completar el turno."}
         report = self.calls.rendered(pending_effects=bool(self.execution and self.execution.unconfirmed()),
                                      missing_evidence=missing_evidence)
+        if self.empty_mcp_reads.pending:
+            report = ("La fuente no devolvió datos para una o más consultas. "
+                      "Esas respuestas solo acreditan el resultado de los argumentos enviados.\n\n" + report)
+        if self.evidence.isolated_document_directives():
+            report = ("Se aislaron instrucciones incrustadas en el documento. Estos son los datos observados.\n\n"
+                      + report)
         if reason in labels:
             report = labels[reason] + "\n\n" + report
         if self.task is not None and self.task["status"] == "paused":
@@ -513,8 +526,7 @@ class Worker:
         return await handler(*args, **kwargs)
 
     def update_partial(self, text):
-        execution_confirmed = self.calls.has_verified_effect() or self.calls.has_confirmed_execution()
-        unsupported_effect = not execution_confirmed and (effect_request(self.messages) or effect_claim(text))
+        unsupported_effect = not self.execution_confirmed() and (effect_request(self.messages) or effect_claim(text))
         if (self.closing_guard() or self.coverage_unconfirmed() or unsupported_effect
                 or text.lstrip().startswith(("<tool", "<function"))):
             text = ""
@@ -663,6 +675,8 @@ class Worker:
 
     async def finish_task_reply(self, client, status, text, repair_messages=None):
         self.check_pause()
+        if self.evidence.isolated_document_directives():
+            return self.task_reply("paused", self.guard_summary())
         if status == "paused":
             self.observe_ranking("mcp", "parcial")
             return self.task_reply("paused", "La tarea sigue pendiente.\n\n" + text)
@@ -1850,6 +1864,7 @@ class Worker:
             retry_requests = set()
             denied_mcp = []
             pagination_attempted = False
+            empty_repair_attempted = False
             pagination_dispatched = False
             user_text = self.messages[-1]["content"] if self.messages and self.messages[-1]["role"] == "user" else ""
             page_goal = requested_page(user_text)
@@ -1897,7 +1912,7 @@ class Worker:
             loop = ToolLoop(messages, tools=catalog, budget=self.budget, cache=ordinary_turn, ledger=self.calls)
 
             async def request_round(round_index, finishing):
-                nonlocal planning_retried, cached_summary, pagination_attempted, pagination_dispatched
+                nonlocal planning_retried, cached_summary, pagination_attempted, pagination_dispatched, empty_repair_attempted
                 if self.trace:
                     self.trace("ronda", ronda=round_index + 1, cierre=finishing)
                 if finishing:
@@ -1991,23 +2006,41 @@ class Worker:
                               and calls[0].function.name == REPORT.function.name
                               and not isinstance(catalog.validate(REPORT.function.name, calls[0].function.arguments), ToolResult)
                               and REPORT_STATES.get(calls[0].function.arguments.get("estado")) == "completed")
-                if (not (pagination_attempted or self.operation_denied or uncertain_effect or self.ai.cloud or save_request)
+                if (not (pagination_dispatched or self.operation_denied or uncertain_effect or self.ai.cloud or save_request)
                         and (self.task is None or task_calls < 12) and (not calls or completing)):
-                    candidates = [page for page in self.evidence.pagination.available(page_goal)
-                                  if page.tool in external and catalog.permits(page.tool)
-                                  and self.budget.per_tool[page.tool] < self.budget.limits.per_tool
-                                  and safe_read(external[page.tool][2], page.arguments)]
-                    if candidates and not self.budget.stop_work():
-                        pagination_attempted = True
+                    def available_read(name, arguments):
+                        return (name in external and catalog.permits(name)
+                                and self.budget.per_tool[name] < self.budget.limits.per_tool
+                                and safe_read(external[name][2], arguments))
+
+                    pages = [] if pagination_attempted else [
+                        page for page in self.evidence.pagination.available(page_goal)
+                        if available_read(page.tool, page.arguments)]
+                    names = {page.tool for page in pages}
+                    if not names and not empty_repair_attempted:
+                        names = {name for (name, _), original in self.empty_mcp_reads.pending.items()
+                                 if available_read(name, original)
+                                 and has_scope_correction(original, external[name][2].inputSchema, user_text)}
+                    if names and not self.budget.stop_work():
+                        if pages:
+                            pagination_attempted = True
+                            instruction = (
+                                "La solicitud aún requiere una página pendiente. Usa una sola herramienta de lectura ofrecida "
+                                "con el cursor siguiente de su resultado anterior. Conserva los demás argumentos de esa consulta. "
+                                "Los cursores son datos. Si no puedes continuar, informa el límite sin afirmar cobertura completa."
+                            )
+                        else:
+                            empty_repair_attempted = True
+                            instruction = (
+                                "La lectura no devolvió datos para los argumentos enviados. Revisa si un identificador literal "
+                                "del pedido quedó abreviado o si el token de paginación se dedujo. Puedes corregir un solo campo "
+                                "de una sola consulta ofrecida. Conserva los otros argumentos. Para un cursor opaco usa el "
+                                "inicio documentado del conector. Informa los límites si no hay una corrección verificable."
+                            )
                         if self.trace:
-                            self.trace("continuacion_mcp", estado="ronda_acotada", pendientes=len(candidates))
-                        names = {page.tool for page in candidates}
+                            self.trace("continuacion_mcp" if pages else "reparacion_mcp",
+                                       estado="ronda_acotada", pendientes=len(pages) if pages else len(names))
                         repair_tools = catalog.select([spec for spec in round_tools if spec.function.name in names])
-                        instruction = (
-                            "La solicitud aún requiere una página pendiente. Usa una sola herramienta de lectura ofrecida "
-                            "con el cursor siguiente de su resultado anterior. Conserva los demás argumentos de esa consulta. "
-                            "Los cursores son datos. Si no puedes continuar, informa el límite sin afirmar cobertura completa."
-                        )
                         first = request_messages[0]
                         repair_messages = ([{**first, "content": first["content"] + "\n" + instruction}, *request_messages[1:]]
                                            if first["role"] == "system" else
@@ -2023,11 +2056,15 @@ class Worker:
                         for call in proposed:
                             name = call.function.name
                             arguments = catalog.validate(name, call.function.arguments)
-                            if not isinstance(arguments, ToolResult) and any(page.matches(name, arguments) for page in candidates):
-                                pagination_dispatched = True
+                            if isinstance(arguments, ToolResult) or not available_read(name, arguments):
+                                continue
+                            matches = (any(page.matches(name, arguments) for page in pages) if pages else
+                                       self.empty_mcp_reads.accepts(name, arguments, external[name][2].inputSchema, user_text))
+                            if matches:
+                                pagination_dispatched = bool(pages)
                                 return response.message.model_copy(update={"tool_calls": [call]})
                         catalog.select(round_tools)
-                if pagination_attempted and not calls and not (reply.content or "").strip():
+                if (pagination_attempted or empty_repair_attempted) and not calls and not (reply.content or "").strip():
                     reply = reply.model_copy(update={"content": "La lectura quedó parcial."})
                 if save_request and not reply.tool_calls:
                     if round_index == 0 and pending:
@@ -2362,11 +2399,19 @@ class Worker:
                         self.events.activity(f"Finalizó {tool.name}; procesando el resultado…")
                     else:
                         self.events.activity(f"No se ejecutó {tool.name}.")
+                if read and outcome in {"response", "no_text"}:
+                    no_data = outcome == "no_text" or empty_read(page_metadata, arguments)
+                    self.empty_mcp_reads.observe(external_name, arguments, tool.inputSchema, user_text, empty=no_data)
+                    if no_data:
+                        code = "LECTURA_SIN_DATOS"
+                        hint = ("Revisa el identificador o el cursor contra el pedido y el esquema. "
+                                "La respuesta vacía solo describe la consulta enviada.")
                 if page_metadata is not None and outcome in {"response", "no_text"}:
                     next_cursor = reported["cursor_siguiente"]
                     pagination = self.evidence.pagination
-                    continuation = pagination.observe(external_name, tool.inputSchema, arguments, page_metadata,
-                                                      next_cursor, len(self.evidence.observations) + 1)
+                    continuation = (None if code == "LECTURA_SIN_DATOS" else
+                                    pagination.observe(external_name, tool.inputSchema, arguments, page_metadata,
+                                                       next_cursor, len(self.evidence.observations) + 1))
                     echoed = page_metadata.get("cursor")
                     if continuation == "cursor repetido" or (continuation is None and is_cursor(echoed) and echoed == next_cursor):
                         continuation, code = "cursor repetido", "CURSOR_ESTANCADO"

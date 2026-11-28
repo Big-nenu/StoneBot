@@ -1,0 +1,106 @@
+"""Límites verificables para corregir una lectura MCP sin datos."""
+import re
+
+from mcp_pagination import CURSOR_FIELDS, NEXT_FIELDS, argument_key
+from tool_validation import InvalidToolArguments, validate_arguments
+from turn_budget import SCOPE_FIELDS
+
+
+METADATA = set(NEXT_FIELDS) | CURSOR_FIELDS | {
+    "estado", "status", "cobertura", "observacion", "truncado", "truncated", "parcial", "partial",
+    "isPartial", "hasMore", "has_more", "total", "count",
+}
+OK = {"ok", "success", "completed", "respuesta recibida"}
+IDENTIFIER = re.compile(r"[\w.-]{1,128}")
+FIXED_SCOPE = SCOPE_FIELDS | {"scope", "area", "namespace", "tenant", "project", "project_id",
+                              "server", "collection", "coleccion", "filter", "limit"}
+
+
+def empty_read(data, arguments):
+    """Una respuesta estructurada vacía solo describe la consulta que la produjo."""
+    if not isinstance(data, dict):
+        return False
+    if any(data.get(key) is True for key in ("truncated", "truncado", "partial", "parcial", "hasMore", "has_more", "isPartial")):
+        return False
+    if any(data.get(key) not in (None, "") for key in NEXT_FIELDS):
+        return False
+    for key, value in data.items():
+        if key in {"status", "estado"} and value not in (None, "", *OK):
+            return False
+        if key in {"total", "count"} and value not in (None, 0):
+            return False
+        if key in METADATA or (key in arguments and type(value) is type(arguments[key]) and value == arguments[key]):
+            continue
+        if value is not None and value not in ("", [], {}):
+            return False
+    return True
+
+
+def same_scope_correction(previous, proposed, schema, user_text):
+    changes = [key for key in previous.keys() | proposed.keys()
+               if key not in previous or key not in proposed or argument_key(previous[key]) != argument_key(proposed[key])]
+    if len(changes) != 1:
+        return False
+    field, = changes
+    properties = schema.get("properties", {})
+    if (not isinstance(properties, dict) or field not in properties or field not in previous
+            or field.casefold() in FIXED_SCOPE):
+        return False
+    definition = properties[field]
+    if not isinstance(definition, dict):
+        return False
+    old = previous[field]
+    if field in CURSOR_FIELDS and "default" in definition:
+        default = definition["default"]
+        return (argument_key(old) != argument_key(default)
+                and (field not in proposed or argument_key(proposed[field]) == argument_key(default)))
+    new = proposed.get(field)
+    if not (isinstance(old, str) and isinstance(new, str) and IDENTIFIER.fullmatch(old)
+            and IDENTIFIER.fullmatch(new) and old in re.split(r"[-.]", new)):
+        return False
+    return bool(re.search(r"(?<![\w.-])" + re.escape(new) + r"(?![\w-]|\.[\w])", user_text))
+
+
+def has_scope_correction(previous, schema, user_text):
+    properties = schema.get("properties", {})
+    if not isinstance(properties, dict):
+        return False
+    literals = {match.group() for match in IDENTIFIER.finditer(user_text)}
+    for field, old in previous.items():
+        definition = properties.get(field, {})
+        if not isinstance(definition, dict):
+            continue
+        if field in CURSOR_FIELDS and "default" in definition:
+            values = (definition["default"],)
+        elif isinstance(old, str) and IDENTIFIER.fullmatch(old):
+            values = (value for value in literals if value != old and old in re.split(r"[-.]", value))
+        else:
+            continue
+        for value in values:
+            proposed = {**previous, field: value}
+            if not same_scope_correction(previous, proposed, schema, user_text):
+                continue
+            try:
+                validate_arguments(schema, proposed)
+            except InvalidToolArguments:
+                continue
+            return True
+    return False
+
+
+class EmptyMcpReads:
+    def __init__(self):
+        self.pending = {}
+
+    def observe(self, name, arguments, schema, user_text, *, empty):
+        key = (name, argument_key(arguments))
+        if empty:
+            self.pending[key] = dict(arguments)
+            return
+        for candidate, original in list(self.pending.items()):
+            if candidate == key or (candidate[0] == name and same_scope_correction(original, arguments, schema, user_text)):
+                del self.pending[candidate]
+
+    def accepts(self, name, proposed, schema, user_text):
+        return any(tool == name and same_scope_correction(previous, proposed, schema, user_text)
+                   for (tool, _), previous in self.pending.items())

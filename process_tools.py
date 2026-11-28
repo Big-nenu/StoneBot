@@ -119,6 +119,7 @@ async def execute(name, arguments, journal, confirm, check_pause, *, wait_ms, re
     scope_key = hashlib.sha256(json.dumps(journal.state["scope"]).encode()).hexdigest()
     folder = data_path("procesos", str(journal.chat_id), scope_key)
     step = journal.state["steps"][-1]
+    evidence = None
     try:
         if name == START:
             managed_process.command_spec(arguments)
@@ -162,14 +163,18 @@ async def execute(name, arguments, journal, confirm, check_pause, *, wait_ms, re
                                                      lock_timeout=5 if name == CANCEL else min(0.05, remaining()))
             if name != CANCEL:
                 result = await observe_until(folder, run_id, cursor, result, wait_ms, remaining, check_pause)
+            if result["id"] != run_id:
+                raise ValueError("El supervisor no confirmó el ID solicitado.")
             if result["salida"]:
                 step["page"] = {"id": run_id, "cursor": result["cursor"]}
             if name == QUERY and result["estado"] not in {"sin confirmar", "preparando"}:
                 journal.verify_process(run_id, result["estado"], cancellation_checked=(
                     result["cancelacion_solicitada"] or result["estado"] in TERMINAL))
+                if result.get("inicio_confirmado") is True:
+                    evidence = {"inicio_conciliado": True}
             if name != QUERY and result["estado"] in {"sin confirmar", "preparando"}:
                 return ToolResult(json.dumps(result, ensure_ascii=False), reuse=False, status="sin confirmar")
-        return ToolResult(json.dumps(result, ensure_ascii=False), reuse=False, status="registro comprobado")
+        return ToolResult(json.dumps(result, ensure_ascii=False), reuse=False, status="registro comprobado", evidence=evidence)
     except IsolationError:
         return ToolResult("La operación apunta a una ruta bloqueada.", reuse=False, status=step["status"],
                           code="DESTINO_BLOQUEADO")

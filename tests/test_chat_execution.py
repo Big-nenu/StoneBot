@@ -172,6 +172,25 @@ async def check_saved_state():
     assert history.summary(cid) is None and history.execution_context(cid)[1] is None
 
 
+def check_process_scope():
+    history = History()
+    chat = history.append(None, "user", "Consulta de prueba")
+    origin, _ = history.execution_context(chat)
+    scope = ["local", "proyecto A"]
+    execution = chat_execution.ChatExecution(origin, None, history.save_execution, "Prueba", scope)
+    legitimate = execution.start("iniciar_proceso", {}, True, [])
+    legitimate["run_id"] = "aceptado"
+    execution.dispatched()
+    refused = execution.start("iniciar_proceso", {}, True, [])
+    refused["run_id"] = "denegado"
+    execution.persist()
+    execution.start("consultar_proceso", {"id": "sin-inicio"}, False, [])
+    assert history.process_positions(chat, scope) == {"aceptado": 0}
+    assert history.process_positions(chat, ["local", "proyecto B"]) == {}
+    another = history.append(None, "user", "Otro chat")
+    assert history.process_positions(another, scope) == {}
+
+
 async def compact_live():
     marker = "CEIBA-643"
     messages = [{"role": "system", "content": turn_worker.SYSTEM},
@@ -207,6 +226,7 @@ if __name__ == "__main__":
             with patch.object(mcp_client, "default_root", return_value=root / "perfil"):
                 asyncio.run(compact_round())
                 asyncio.run(check_saved_state())
+                check_process_scope()
                 if "--live" in sys.argv:
                     asyncio.run(compact_live())
         print("PASS: reapertura del chat, ranking actualizado, búsqueda dependiente y contexto recuperable.")

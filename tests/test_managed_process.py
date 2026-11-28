@@ -135,6 +135,10 @@ async def verify_and_block_duplicate(root):
         execution.start("consultar_proceso", {"id": run_id}, False, [])
         result = await execute("consultar_proceso", {"id": run_id})
         assert json.loads(result.content)["estado"] == "ejecutando"
+        assert result.evidence == {"inicio_conciliado": True}
+        execution.start("consultar_proceso", {"id": "ajeno"}, False, [])
+        unknown = await execute("consultar_proceso", {"id": "ajeno"})
+        assert "desconocida" in unknown.content and unknown.evidence is None
         assert saved[1]["steps"][0]["status"] == "registro comprobado"
         assert saved[1]["steps"][0]["result"] == historical
         assert saved[1]["steps"][0]["process_state"] == "ejecutando"

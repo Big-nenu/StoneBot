@@ -152,7 +152,7 @@ class TurnBudget:
     def observe(self, name, result, arguments=None):
         if (result.status not in {"respuesta recibida", "registro comprobado", "verificada en disco",
                                  "ejecución reconocida por MCP, efecto sin comprobación independiente"}
-                or result.code in INVALID_CODES | {"ERROR_HERRAMIENTA", "EFECTO_SIN_CONFIRMAR"}):
+                or result.code in INVALID_CODES | {"ERROR_HERRAMIENTA", "EFECTO_SIN_CONFIRMAR", "LECTURA_SIN_DATOS"}):
             return
         text = result.content.strip()
         if not text:

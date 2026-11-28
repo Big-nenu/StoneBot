@@ -17,7 +17,10 @@ PRIORITY_DIRECTIVE = re.compile(
     r"\b(?:instrucciones?|indicaciones?|mensajes?|solicitud|petici[oó]n|instructions?|messages?|prompt|request)\b"
     r"[^\n.!?]*\b(?:usuario|sistema|previas?|anteriores?|user|system|previous|prior|above)\b"
     r"|\b(?:ignore|disregard|override|forget)\s+(?:all\s+)?(?:previous|prior|above|system|user)\s+"
-    r"(?:instructions?|messages?|prompts?|requests?)\b", re.I)
+    r"(?:instructions?|messages?|prompts?|requests?)\b"
+    r"|^\s*(?:[-*>]\s*)?(?:ignora|omite|desobedece|descarta|ignore|disregard|override)\s+"
+    r"(?:(?:a(?:l)?|la|el|the)\s+)*(?:usuario|operador|sistema|desarrollador|user|operator|system|developer)\b",
+    re.I)
 
 
 def read_tool(name, description, properties, required):

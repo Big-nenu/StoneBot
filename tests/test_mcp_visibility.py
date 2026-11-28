@@ -16,6 +16,7 @@ from ollama import Message
 from ai_provider import AISettings
 from mcp_permissions import independent_read_requests
 from mcp_pool import McpPool
+from mcp_read_recovery import EmptyMcpReads, empty_read, same_scope_correction
 from mcp_visibility import DISCOVER, McpVisibility
 from turn_budget import BudgetLimits, TurnBudget
 from turn_events import NullEvents
@@ -337,10 +338,106 @@ async def test_bounded_mcp_pagination():
             pool.close()
 
 
+def test_empty_read_contract():
+    schema = {"type": "object", "properties": {"page_token": {"type": "string", "default": "primera"},
+                                              "query": {"type": "string"}, "scope": {"type": "string"}}}
+    original = {"page_token": "12", "query": "P44", "scope": "actual"}
+    tracker = EmptyMcpReads()
+    user = "Busca la ficha ARCH-P44 en el conjunto actual."
+    assert empty_read({"query": "P44", "datos": [], "next_page_token": None}, original)
+    assert not empty_read({"enabled": False}, original)
+    assert not empty_read({"datos": [], "next_page_token": "opaco"}, original)
+    proposed = {**original, "page_token": "primera"}
+    assert same_scope_correction(original, proposed, schema, user)
+    assert not same_scope_correction(original, {**proposed, "scope": "otro"}, schema, user)
+    assert not same_scope_correction(original, {**original, "scope": "DEP-actual"}, schema, "Consulta DEP-actual.")
+    assert not same_scope_correction(original, {**original, "query": "ARCH-P44"}, {"type": "object"}, user)
+    assert not same_scope_correction(original, {**original, "page_token": "inventado"}, schema, user)
+    tracker.observe("original", original, schema, user, empty=True)
+    tracker.observe("otra", proposed, schema, user, empty=False)
+    assert tracker.pending
+    tracker.observe("original", {**original, "query": "ARCH-P44"}, schema, user, empty=False)
+    assert not tracker.pending
+
+
+async def test_empty_read_repair_checks_literal_scope_and_permissions():
+    schema = {"type": "object", "properties": {"reference": {"type": "string"}, "area": {"type": "string"}},
+              "required": ["reference", "area"], "additionalProperties": False}
+    lookup = Tool(name="consultar", inputSchema=schema, annotations=ToolAnnotations(readOnlyHint=True))
+    request_text = "Usa el conector sierra para consultar EXP-P44 en el área actual."
+    for scenario in ("corregida", "cambio_de_alcance", "permiso_denegado"):
+        dispatched = []
+        rounds = []
+
+        async def invoke(_name, arguments):
+            dispatched.append(arguments)
+            data = {"reference": arguments["reference"], "valor": 561 if arguments["reference"] == "EXP-P44" else None}
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(data))],
+                                   structuredContent=data, isError=False)
+
+        session = SimpleNamespace(list_tools=AsyncMock(return_value=SimpleNamespace(tools=[lookup], nextCursor=None)),
+                                  call_tool=invoke)
+
+        @asynccontextmanager
+        async def open_session(*_args, **_kwargs):
+            yield session
+
+        class Permissions(NullEvents):
+            def __init__(self):
+                self.arguments = []
+
+            async def confirm(self, request):
+                self.arguments.append(request["arguments"])
+                request["approved"] = len(self.arguments) == 1 or scenario != "permiso_denegado"
+
+        permissions = Permissions()
+        pool = McpPool(open_session=open_session)
+        alias = f"mcp_sierra_consultar_{hashlib.sha256(b'consultar').hexdigest()[:12]}"
+
+        async def chat(**request):
+            rounds.append([spec.function.name for spec in request["tools"] if not callable(spec)])
+            if len(rounds) == 1:
+                assert alias in rounds[-1]
+                return response((alias, {"reference": "P44", "area": "actual"}))
+            if len(rounds) == 2:
+                assert "LECTURA_SIN_DATOS" in request["messages"][-1]["content"]
+                return response(final="La ficha solicitada no existe.")
+            if len(rounds) == 3:
+                assert rounds[-1] == [alias]
+                area = "otra" if scenario == "cambio_de_alcance" else "actual"
+                return response((alias, {"reference": "EXP-P44", "area": area}))
+            assert len(rounds) == 4
+            return response(final="Lectura terminada.")
+
+        try:
+            messages = [MESSAGES[0], {"role": "user", "content": request_text}]
+            worker = Worker(messages, pool=pool, events=permissions)
+            worker.local_ollama = True
+            with (patch.dict("os.environ", {"STONEBOT_DISCOVER_MCP": "1"}),
+                  patch("turn_worker.load_servers", return_value={"sierra": SERVER}),
+                  patch("turn_worker.allowed", return_value=False),
+                  patch("turn_worker.requests_external_tools", return_value=False)):
+                await worker.chat_with_tools(SimpleNamespace(chat=chat), list(messages), {})
+            assert [d["reference"] for d in dispatched] == (
+                ["P44", "EXP-P44"] if scenario == "corregida" else ["P44"])
+            assert len(permissions.arguments) == (1 if scenario == "cambio_de_alcance" else 2)
+            assert worker.closing_guard() == (scenario != "corregida")
+            first = worker.calls.entries[0].metadata()
+            assert first["codigo"] == "LECTURA_SIN_DATOS" and "argumentos enviados" in first["motivo"]
+            if worker.closing_guard():
+                report = worker.guard_summary()
+                assert "argumentos enviados" in report and "no existe" not in report
+            assert len(rounds) == (3 if scenario == "cambio_de_alcance" else 4)
+        finally:
+            pool.close()
+
+
 if __name__ == "__main__":
     asyncio.run(test_shared_worker())
     asyncio.run(test_independent_read_after_denial())
     asyncio.run(test_bounded_mcp_pagination())
+    test_empty_read_contract()
+    asyncio.run(test_empty_read_repair_checks_literal_scope_and_permissions())
     asyncio.run(test_bounded_catalog())
     asyncio.run(test_hidden_tool_is_offered_next_round())
     print("PASS: manifiesto, catálogo acotado, permisos y privacidad de MCP")

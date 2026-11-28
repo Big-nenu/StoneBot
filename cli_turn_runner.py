@@ -15,12 +15,12 @@ OPERATIVE_KEYS = frozenset("""
 operation path target cwd argv offset cursor limit recursive name_contains id estado estado_final codigo
 cancelacion_solicitada parcial desplazamiento_siguiente count total source fuente arguments content text
 query output salida entradas archivo mensaje run_id shell truncado estado_archivo
-programa argumentos accion espera_ms inicio_confirmado hay_mas truncada
+programa argumentos accion espera_ms inicio_confirmado inicio_conciliado hay_mas truncada
 cobertura procedencia observacion cursor_siguiente coincidencias_observadas recursivo omitidas efecto
 cursor_inicio directivas_aisladas continuacion inicio fin_de_archivo
 """.split())
 NUMERIC_KEYS = {"offset", "cursor", "limit", "count", "total", "codigo", "desplazamiento_siguiente", "espera_ms"}
-FLAG_KEYS = {"recursive", "recursivo", "cancelacion_solicitada", "parcial", "truncado", "inicio_confirmado", "hay_mas", "truncada",
+FLAG_KEYS = {"recursive", "recursivo", "cancelacion_solicitada", "parcial", "truncado", "inicio_confirmado", "inicio_conciliado", "hay_mas", "truncada",
              "fin_de_archivo"}
 STATUS_VALUES = {"ok", "error", "terminado", "cancelado", "fallido", "en ejecución", "preparando", "ejecutando",
                  "sin confirmar", "sin ejecutar"}

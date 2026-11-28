@@ -42,6 +42,8 @@ class Evidence:
         if name in PROCESS_NAMES:
             fields = {"procedencia": "supervisor de Windows", "estado": data.get("estado", result.status),
                       "codigo": data.get("codigo")}
+            if name == "consultar_proceso" and (result.evidence or {}).get("inicio_conciliado") is True:
+                fields["inicio_conciliado"] = True
             if result.code == "OPERACION_DENEGADA":
                 fields["efecto"] = "denegado"
             for key in ("id", "inicio_confirmado", "cursor", "hay_mas", "truncada", "cancelacion_solicitada"):
@@ -110,6 +112,9 @@ class Evidence:
         latest = {fields["id"]: fields for name, fields, _ in self.observations if name in PROCESS_NAMES and "id" in fields}
         return any(partial for _, partial in self.limitations(recovered)) or any(
             fields.get("cobertura") == "parcial" for fields in latest.values())
+
+    def isolated_document_directives(self):
+        return any(fields.get("directivas_aisladas") for _, fields, _ in self.observations)
 
     def process_only(self):
         return bool(self.observations) and all(name in PROCESS_NAMES for name, _, _ in self.observations)

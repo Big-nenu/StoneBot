@@ -42,6 +42,7 @@ REASONS = {
     "DESTINO_BLOQUEADO": "el alcance o la política del proveedor bloqueó el destino",
     "EFECTO_YA_REGISTRADO": "el diario impidió duplicar un efecto",
     "EFECTO_SIN_CONFIRMAR": "el efecto anterior requiere comprobación",
+    "LECTURA_SIN_DATOS": "la fuente no devolvió datos para los argumentos enviados",
 }
 
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
@@ -63,6 +64,7 @@ class Receipt:
     run_id: str | None = None
     process_state: str | None = None
     start_confirmed: bool = False
+    registered_start: bool = False
     exit_code: int | None = None
 
     def metadata(self):
@@ -71,7 +73,7 @@ class Receipt:
                 "codigo": code, "motivo": REASONS.get(code, self.label()), "clase": self.kind,
                 "reutiliza": self.reused_from, "recuperada_por": self.recovered_by, "cobertura": self.coverage,
                 **({"inicio_confirmado": self.start_confirmed, "estado_proceso": self.process_state,
-                    "codigo_terminacion": self.exit_code} if self.run_id else {})}
+                    "codigo_terminacion": self.exit_code, "inicio_conciliado": self.registered_start} if self.run_id else {})}
 
     def label(self):
         if self.state == VERIFIED and self.kind != "efecto":
@@ -137,6 +139,7 @@ class CallLedger:
             entry.process_state = evidence.get("estado")
             entry.start_confirmed = evidence.get("inicio_confirmado") is True
             entry.exit_code = evidence.get("codigo")
+            entry.registered_start = name == "consultar_proceso" and evidence.get("inicio_conciliado") is True
         elif disposition == "ejecutada" and (entry.state in {OBSERVED, VERIFIED, UNCONFIRMED}
                                               or entry.state == FAILED and entry.coverage == "parcial"):
             entry.excerpt = (result.model_content if result.model_content is not None else result.content)[:1200]
@@ -184,8 +187,11 @@ class CallLedger:
                    (entry.state == VERIFIED or entry.recovered_by and self.entries[entry.recovered_by - 1].state == VERIFIED)
                    for entry in self.entries)
 
-    def has_confirmed_execution(self):
+    def has_confirmed_execution(self, *, include_history=False):
         for entry in self.entries:
+            if (include_history and entry.run_id and entry.registered_start and entry.start_confirmed
+                    and entry.state in {VERIFIED, "en_curso", "salida_no_cero", "terminada_sin_codigo", "cancelada", FAILED}):
+                return True
             if entry.tool != "iniciar_proceso" or not entry.run_id:
                 continue
             if entry.start_confirmed or (entry.recovered_by and self.entries[entry.recovered_by - 1].start_confirmed):
