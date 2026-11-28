@@ -119,12 +119,15 @@ class ToolLoop:
         self.ledger = ledger
 
     async def run(self, request_round, execute_tool, *, check_pause, after_batch, activity,
-                  prepare_call=None, before_call=None, after_call=None, after_tool=None, describe_result=None, trace=None):
+                  prepare_call=None, before_call=None, after_call=None, after_tool=None, describe_result=None,
+                  review_answer=None, trace=None):
         """Ejecuta rondas hasta obtener una respuesta o alcanzar el límite.
 
         request_round devuelve un mensaje con llamadas, texto final o None para
         continuar. execute_tool devuelve ToolResult o EndTurn. after_batch puede
         devolver la respuesta si la última operación ya completó la solicitud.
+        review_answer puede solicitar otra ronda antes de aceptar un borrador; el
+        presupuesto y el catálogo del turno siguen siendo los mismos.
         """
         results = {}
         budget = self.budget
@@ -146,6 +149,8 @@ class ToolLoop:
                 budget.round(previous, repair=True)
                 continue
             if isinstance(reply, str):
+                if not finishing and review_answer is not None and review_answer(reply):
+                    continue
                 activity("Respuesta preparada con los resultados disponibles." if results else "Respuesta preparada.")
                 return reply
 

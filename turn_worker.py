@@ -239,7 +239,17 @@ class Worker:
             unknown_coverage = self.provider_replied and self.coverage_unconfirmed()
             if missing_evidence and self.trace:
                 self.trace("cierre_sin_evidencia_operativa")
-            if self.closing_guard() or missing_evidence or unknown_coverage:
+            # A truncated public page is an excerpt, not proof that the task failed.
+            # Preserve grounded synthesis with a caveat, but keep strict effect,
+            # permission, explicit completeness, and document-injection guards.
+            web_excerpt = (outcome.kind == "finished" and self.task is None
+                           and self.evidence.partial_web_only()
+                           and not self.evidence.isolated_document_directives()
+                           and not self.empty_mcp_reads.pending and not self.calls.blocked()
+                           and not self.calls.partial_without_observation()
+                           and not (self.execution and self.execution.unconfirmed())
+                           and not self.operation_denied)
+            if (self.closing_guard() and not web_excerpt) or missing_evidence or unknown_coverage:
                 # Reject unsupported claims, but keep operational diagnostics out of the dialogue.
                 text = self.guard_summary(missing_evidence=missing_evidence, unknown_coverage=unknown_coverage)
                 text = self.evidence.answer(text, steps, stopped=outcome.kind == "cancelled", preserve=True,
@@ -1954,6 +1964,8 @@ class Worker:
             empty_repairs = set()
             motor_batch = False
             synthesis_only = False
+            review_attempted = False
+            review_draft = None
             user_text = self.current_request()
             process_reference = process_tools.historical_reference(user_text) if process_specs else None
             page_goal = requested_page(user_text)
@@ -2015,8 +2027,35 @@ class Worker:
                         and safe_read(external[name][2], arguments)
                         and not isinstance(catalog.validate(name, arguments), ToolResult))
 
+            def review_answer(draft):
+                nonlocal review_attempted, review_draft
+                # A single semantic completion check for ordinary local read turns.
+                # Never reopen an effect, a denied operation, or a restricted synthesis.
+                if (review_attempted or not general_local or not journal or journal.resumed
+                        or synthesis_only or self.operation_denied or uncertain_effect
+                        or self.calls.blocked() or self.evidence.isolated_document_directives()
+                        or any(step["effect"] for step in journal.state["steps"])
+                        or not self.budget.progress or not draft.strip()
+                        or self.budget.remaining() < 8 or self.budget.requests >= self.budget.limits.requests - 2
+                        or self.budget.stop_work()):
+                    return False
+                read_scope = (set(registered_reads) | set(activity_tools) | web_names |
+                              {RECALL.function.name, query_experiences.__name__} |
+                              {name for name, entry in external.items() if safe_read(entry[2])})
+                # Intersect, never expand, the existing privacy boundary.
+                available = catalog.available & read_scope
+                if not available:
+                    return False
+                limit_tools(available)
+                review_attempted = True
+                review_draft = draft[:6000]
+                self.events.activity("Comprobando si el resultado resuelve el encargo…")
+                if self.trace:
+                    self.trace("revision_cierre", motivo="comprobar_objetivo")
+                return True
+
             async def request_round(round_index, finishing):
-                nonlocal planning_retried, cached_summary, process_reference, synthesis_only, motor_batch
+                nonlocal planning_retried, cached_summary, process_reference, synthesis_only, motor_batch, review_draft
                 motor_batch = False
                 if self.trace:
                     self.trace("ronda", ronda=round_index + 1, cierre=finishing)
@@ -2055,6 +2094,19 @@ class Worker:
                         request_messages = [{**first, "content": first["content"] + "\n" + instruction}, *request_messages[1:]]
                     else:
                         request_messages = [{"role": "system", "content": instruction}, *request_messages]
+                if review_draft is not None and not (finishing or synthesis_only):
+                    # Ephemeral conversation view: neither the draft nor this instruction
+                    # is appended to the actual chat, journal, or memory.
+                    instruction = ("El último texto es un borrador interno NO enviado. Comprueba si satisface la solicitud "
+                                   "original del usuario, no si solo describe el procedimiento o enumera fuentes. "
+                                   "Si falta información relevante y existe una lectura autorizada que pueda aportarla, "
+                                   "haz esa llamada ahora. No pidas al usuario que haga una consulta que tú puedes hacer. "
+                                   "Si el encargo ya está resuelto o no hay un paso útil autorizado, entrega una respuesta "
+                                   "final natural, fiel a los datos, indicando las limitaciones reales. No inventes resultados.")
+                    request_messages = [*request_messages,
+                                        {"role": "assistant", "content": review_draft},
+                                        {"role": "user", "content": instruction}]
+                    review_draft = None
                 options = {}
                 if self.task is not None or project_reads or registered_read_started:
                     options["temperature"] = 0
@@ -2739,6 +2791,9 @@ class Worker:
                         (name in external and safe_read(external[name][2], arguments)) or
                         (name in memory_tools and name in {"get_context", "query_memory", "list_memories",
                                                            "bridge_memory", "conclusion_history"}))
+                if review_attempted and not read:
+                    return ToolResult("La revisión del cierre solo permite lecturas autorizadas.",
+                                      reuse=False, status="sin ejecutar", code="DESTINO_BLOQUEADO")
                 if uncertain_effect and not read:
                     return ToolResult("Quedó una operación sin confirmar. Solo se permiten lecturas de verificación.",
                                       reuse=False, status="sin ejecutar", code="EFECTO_SIN_CONFIRMAR")
@@ -2787,7 +2842,7 @@ class Worker:
                                     after_batch=after_batch, activity=self.events.activity,
                                     prepare_call=prepare_call, before_call=before_call, after_tool=after_tool,
                                     after_call=journal.observe if journal else None,
-                                    describe_result=self.evidence.record,
+                                    describe_result=self.evidence.record, review_answer=review_answer,
                                     trace=trace_result if self.trace else None)
             if answer is not None:
                 return answer

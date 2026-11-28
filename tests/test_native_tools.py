@@ -62,9 +62,26 @@ def test_local(root, pool):
 
 def test_web(root, pool):
     with patch("native_web.search", return_value={"estado": "ok", "resultados": [{"titulo": "Ejemplo", "url": "https://example.com"}]}) as search:
-        _, events, _ = run(root, pool, "¿Qué novedades hay?", call("web_search", query="noticias"), reply("Encontré Ejemplo."))
-        search.assert_called_once_with("noticias")
-        assert "Ejemplo" in events.result.text
+        with patch("native_web.read_page", return_value={"estado": "ok", "url": "https://example.com",
+                "contenido": "La versión 2 añade copias incrementales.", "truncado": True}) as fetch:
+            worker, events, model = run(root, pool, "¿Qué novedades hay?",
+                call("web_search", query="noticias"),
+                reply("Debes consultar Ejemplo para conocer las novedades."),
+                call("web_fetch", url="https://example.com"),
+                reply("La versión 2 añade copias incrementales."))
+            search.assert_called_once_with("noticias")
+            fetch.assert_called_once_with("https://example.com")
+            assert "La versión 2 añade copias incrementales." in events.result.text
+            assert "No puedo confirmar que la información esté completa." in events.result.text
+            assert "Debes consultar" not in events.result.text
+            assert len(model.requests) == 4
+            review = model.requests[2]
+            assert "borrador interno NO enviado" in review["messages"][-1]["content"]
+            assert "web_fetch" in review["tools"]
+            assert not {"edit_local_text", "ejecutar_proceso", "gestionar_proceso"}.intersection(review["tools"])
+            assert all("borrador interno NO enviado" not in str(m) for m in worker.messages)
+            assert sum(1 for channel, text in events.events
+                       if channel == "activity" and "resuelve el encargo" in text) == 1
         search.reset_mock()
         _, _, _ = run(root, pool, "¿Qué novedades hay?", call("web_search", query="noticias"), reply("No autorizado."), approve=False)
         search.assert_not_called()
@@ -89,6 +106,24 @@ def test_web(root, pool):
         assert native_web.search("ejemplo")["resultados"] == [{"titulo": "Ejemplo", "url": "https://example.com"}]
 
 
+def test_completion_boundary(root, pool):
+    target = root / "no-debe-crearse.txt"
+    with patch("native_web.search", return_value={"estado": "ok", "resultados": [
+            {"titulo": "Ejemplo", "url": "https://example.com"}]}):
+        worker, _, model = run(root, pool, "Dime qué novedades hay.",
+            call("web_search", query="noticias"),
+            reply("Debes consultar el enlace."),
+            call("edit_local_text", path=str(target), action="create", text="No"),
+            reply("No pude completar la consulta."))
+        assert not target.exists()
+        assert "edit_local_text" not in model.requests[2]["tools"]
+        assert not any(step["effect"] for step in worker.execution.state["steps"])
+        assert len(model.requests) == 4
+
+    worker, events, model = run(root, pool, "Hola.", reply("Hola, ¿en qué te ayudo?"))
+    assert len(model.requests) == 1 and "Hola" in events.result.text
+
+
 def test_powershell(root):
     action, command, wait = process_tools.translate(process_tools.EXECUTE,
         {"programa": "powershell", "argumentos": ["-NoProfile", "-NonInteractive", "-Command", "Write-Output 'SB-NATIVE-OK'"],
@@ -111,6 +146,8 @@ if __name__ == "__main__":
             print("PASS lectura, edición real, creación y denegación")
             test_web(root, pool)
             print("PASS web, consentimiento y aislamiento privado (red simulada)")
+            test_completion_boundary(root, pool)
+            print("PASS revisión acotada sin escrituras ni rondas extra en saludos")
             test_powershell(root)
             print("PASS PowerShell real con alias y directorio por defecto")
     finally:

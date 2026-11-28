@@ -34,6 +34,8 @@ Las herramientas web nativas requieren autorización por petición, admiten HTTP
 
 La validación con Nemotron real detectó problemas de interpretación y alcance que no aparecían en las pruebas simuladas. El inventario separa archivos y carpetas, admite ordenar por modificación, y el contexto detecta la carpeta Projects cuando existe. Las consultas de procesos exitosos y completos pueden conservar la síntesis natural del modelo; las ejecuciones explícitas y los estados no confirmados mantienen sus comprobaciones. Los cierres parciales del inventario y la web presentan observaciones legibles en lugar del JSON. La extracción web prioriza el contenido principal cuando está disponible. Las omisiones siguen impidiendo afirmar cobertura total.
 
+El ciclo admite una única revisión semántica del borrador en un chat local ordinario con lecturas observadas, diario disponible y presupuesto suficiente. El modelo puede continuar con lecturas autorizadas si el resultado no resuelve la solicitud original. La revisión no amplía el catálogo vigente, no permite escrituras ni procesos nuevos, no se activa después de efectos, denegaciones o bloqueos, y no persiste el borrador ni la instrucción interna en el chat. Las páginas web parciales permiten una síntesis del contenido observado con advertencia de alcance, sin retirar los controles de efectos, permisos, cobertura explícita o directivas incrustadas. La revisión es acotada: no garantiza la resolución de todos los encargos ni elimina los límites de tiempo.
+
 Esta revisión no reescribe los chats anteriores.
 
 ## Hoja de ruta

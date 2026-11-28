@@ -121,6 +121,12 @@ class Evidence:
     def process_only(self):
         return bool(self.observations) and all(name in PROCESS_NAMES for name, _, _ in self.observations)
 
+    def partial_web_only(self):
+        return (bool(self.observations)
+                and all(fields["procedencia"] == "web pública" and not fields.get("efecto")
+                        for _, fields, _ in self.observations)
+                and any(fields.get("cobertura") == "parcial" for _, fields, _ in self.observations))
+
     def partial_mcp_only(self):
         return bool(self.observations) and all(
             fields["procedencia"] == "MCP" and fields.get("cobertura") == "parcial" and not fields.get("efecto")
