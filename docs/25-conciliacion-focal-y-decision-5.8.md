@@ -30,3 +30,5 @@ Los 12 intentos únicos del directorio `%LOCALAPPDATA%/StoneBot-5.8-focal-fundam
 | Suites y paridad | Cumplidas sobre `1edf03c`. Se reutiliza la evidencia de las 38 suites de Windows, incluidas las regresiones de rutas y denegaciones, y la paridad Desktop–CLI con proveedor simulado. [Verificación automatizada](24-fundamentacion-rutas-y-bloqueos-5.8.md#verificación-automatizada) |
 
 La comprobación que distingue el fallo pendiente es una prueba acotada con ambos modelos sobre `1edf03c`, con datos nuevos y ranking explícito. Debe registrar la llamada a `rank_local_files`, su raíz y rutas, y verificar que el cierre use esas rutas con los tamaños y la cobertura observados. Repetir la campaña completa sin asegurar ese recorrido podría producir otra muestra de inspección y dejar la misma pregunta sin resolver.
+
+El [protocolo focal de ranking](26-validacion-focal-ranking-5.8.md) deja preparado el caso nuevo y el bloque de PowerShell para ejecutarlo en `1edf03c`.
