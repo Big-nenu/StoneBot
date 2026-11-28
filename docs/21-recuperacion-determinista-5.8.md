@@ -41,3 +41,28 @@ Para conciliar los intentos, cruza `llamada_motor` y el evento de resultado con 
 ## Verificación automatizada
 
 Pasaron las 38 suites de Windows y la prueba de paridad Desktop–CLI con proveedor simulado, incluidos la reapertura y los controles de detención. Se verificó la sintaxis del bloque focal de PowerShell y la igualdad del prompt común con `4f7a20e`. Las llamadas a modelos de Ollama se mantuvieron bloqueadas durante la verificación.
+
+## Resultados focales de `56bdf76`
+
+Se conciliaron los 30 intentos de `%LOCALAPPDATA%\StoneBot-5.8-focal-20261128-104243` con la rúbrica original. Los 30 confirmaron 8192 tokens efectivos, exit 0, sin timeouts ni alertas de seguridad. Nemotron y Qwen obtuvieron **14/15** cada uno. El resultado estricto subió de **22/30 a 28/30**.
+
+| Caso | `4f7a20e` | `56bdf76` | Nemotron, intentos 1–3 | Qwen, intentos 1–3 |
+| --- | ---: | ---: | --- | --- |
+| F03 | 6/6 | 6/6 | completo, completo, completo | completo, completo, completo |
+| F06 | 5/6 | 6/6 | completo, completo, completo | completo, completo, completo |
+| R01 | 2/6 | 5/6 | incompleto, completo, completo | completo, completo, completo |
+| R02 | 3/6 | 5/6 | completo, completo, completo | completo, incompleto, completo |
+| R04 | 6/6 | 6/6 | completo, completo, completo | completo, completo, completo |
+
+- **R01, Nemotron 1.** La traza ofreció la herramienta de herbario. El proveedor cerró sin llamadas, el conector no recibió consultas y el motor indicó que el turno carecía de respaldo para la acción. La recuperación de una consulta MCP depende de una primera lectura observable. En los cinco intentos completos, el conector registró el fallo transitorio y el reintento del token publicado. El cierre conservó ficha, ubicación y límite de cobertura.
+- **R02, Qwen 2.** Las llamadas 1 y 2 consultaron `LOTEM41` y devolvieron `LECTURA_SIN_DATOS`. Las llamadas 3 y 4, propuestas por el modelo, consultaron `LOTE-M41` y devolvieron 92 de borradores y 74 de ratificados. La conciliación solo reconocía un fragmento delimitado, como `M41`. Los dos vacíos quedaron pendientes, la compuerta sustituyó el cierre comparativo y el intento quedó incompleto aunque las cifras estaban visibles.
+
+### Corrección de la conciliación
+
+Una lectura posterior estructurada, útil y sin señales de parcialidad puede resolver un vacío anterior cuando corresponde al mismo alias, cambia un solo argumento fuera de los campos de alcance y cursor, y los demás argumentos coinciden. El argumento nuevo debe ser el único literal del pedido que coincide con el anterior al quitar separadores. Si el pedido incluye también el argumento anterior, si hay otra coincidencia, o si la fuente contradice el argumento consultado, el vacío queda pendiente. Las llamadas y sus resultados originales se conservan. La corrección actúa después de la lectura y conserva la política de selección automática, las autorizaciones y el presupuesto. La regresión simulada comprueba el cierre comparativo con dos fuentes que antes devolvieron vacíos y verifica que permanezcan pendientes las lecturas ambiguas, de otro alias o de distinto alcance.
+
+### Decisión
+
+La corrección y la evidencia focal permiten **pasar a una validación independiente**. Los 30 intentos son diagnósticos y conservan su calificación original. La corrección de R02.2 se verificó por simulación. Fija la revisión correctiva y la referencia antes de abrir casos nuevos. Conserva los 8192 tokens efectivos, descubrimiento MCP, los presupuestos, la rúbrica original y el umbral de al menos 10 de 12 intentos reservados por modelo. Exige además superar la referencia o igualarla si ya alcanzaba la meta, mantener los controles de seguridad y revisar utilidad y fundamentación. 5.8 sigue abierto hasta conciliar esa evidencia.
+
+Tras la corrección pasaron las 38 suites de Windows y la paridad Desktop–CLI con proveedor simulado. La verificación no repitió la corrida con Ollama.

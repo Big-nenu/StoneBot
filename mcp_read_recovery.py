@@ -91,17 +91,42 @@ def scope_corrections(previous, schema, user_text, page_goal):
             yield proposed
 
 
+def observed_literal_correction(previous, observed, schema, user_text, data):
+    """Concilia separadores omitidos solo después de recibir la lectura literal."""
+    if previous.keys() != observed.keys():
+        return False
+    changes = [key for key in previous if argument_key(previous[key]) != argument_key(observed[key])]
+    if len(changes) != 1:
+        return False
+    field, = changes
+    properties = schema.get("properties", {})
+    if (not isinstance(properties, dict) or field not in properties
+            or field in CURSOR_FIELDS or field.casefold() in FIXED_SCOPE):
+        return False
+    old, new = previous[field], observed[field]
+    if not (isinstance(old, str) and isinstance(new, str) and IDENTIFIER.fullmatch(old)
+            and IDENTIFIER.fullmatch(new) and re.fullmatch(r"\w+", old)
+            and old == re.sub(r"[-.]", "", new) and data.get(field, new) == new):
+        return False
+    literals = set(re.findall(r"(?<![\w.-])\w+(?:[.-]\w+)*(?![\w-]|\.[\w])", user_text))
+    return old not in literals and {value for value in literals if re.sub(r"[-.]", "", value) == old} == {new}
+
+
 class EmptyMcpReads:
     def __init__(self):
         self.pending = {}
 
-    def observe(self, name, arguments, schema, user_text, *, empty):
+    def observe(self, name, arguments, schema, user_text, *, empty, observed_data=None):
         key = (name, argument_key(arguments))
         if empty:
             self.pending[key] = dict(arguments)
             return
         for candidate, original in list(self.pending.items()):
-            if candidate == key or (candidate[0] == name and same_scope_correction(original, arguments, schema, user_text)):
+            if candidate[0] != name:
+                continue
+            if (candidate == key or same_scope_correction(original, arguments, schema, user_text)
+                    or (observed_data is not None
+                        and observed_literal_correction(original, arguments, schema, user_text, observed_data))):
                 del self.pending[candidate]
 
     def unique_correction(self, name, schema, user_text, page_goal):

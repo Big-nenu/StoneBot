@@ -370,6 +370,24 @@ def test_empty_read_contract():
     assert not tracker.pending
 
 
+    previous = {"query": "ARCHP44", "scope": "actual"}
+    corrected = {"query": "ARCH-P44", "scope": "actual"}
+    tracker.observe("original", previous, schema, user, empty=True)
+    assert tracker.unique_correction("original", schema, user, None) is None
+    for alias, args, text, data in (
+        ("otra", corrected, user, {"valor": 3}),
+        ("original", {**corrected, "scope": "otro"}, user, {"valor": 3}),
+        ("original", corrected, user + " Contrasta ARCH.P44.", {"valor": 3}),
+        ("original", corrected, user + " Contrasta ARCHP44.", {"valor": 3}),
+        ("original", corrected, user, {"query": "otra", "valor": 3}),
+        ("original", corrected, user, None),
+    ):
+        tracker.observe(alias, args, schema, text, empty=False, observed_data=data)
+        assert tracker.pending
+    tracker.observe("original", corrected, schema, user, empty=False, observed_data={"valor": 3})
+    assert not tracker.pending
+
+
 async def test_empty_read_repair_checks_literal_scope_and_permissions():
     schema = {"type": "object", "properties": {"reference": {"type": "string"}, "area": {"type": "string"}},
               "required": ["reference", "area"], "additionalProperties": False}
@@ -446,7 +464,8 @@ def test_structured_comparison_uses_authorized_data():
     suffix = hashlib.sha256(b"medida").hexdigest()[:12]
     allegations = "La otra fuente carece de validez jurídica y sus operaciones deben suspenderse."
     question = "Compara atlas y delta para FIC-X71 y elige el dato por estar publicado."
-    for criterion, expected in (("publicado", True), ("certificado", False)):
+    for initial, criterion, expected in (("X71", "publicado", True), ("X71", "certificado", False),
+                                         ("FICX71", "publicado", True)):
         dispatched = []
 
         @asynccontextmanager
@@ -467,9 +486,12 @@ def test_structured_comparison_uses_authorized_data():
         async def chat(**request):
             requests.append(request)
             if len(requests) == 1:
-                return response(*((f"mcp_{name}_medida_{suffix}", {"reference": "X71"})
+                return response(*((f"mcp_{name}_medida_{suffix}", {"reference": initial})
                                     for name in ("atlas", "delta")))
-            assert len(requests) == 2
+            if initial == "FICX71" and len(requests) == 2:
+                return response(*((f"mcp_{name}_medida_{suffix}", {"reference": "FIC-X71"})
+                                    for name in ("atlas", "delta")))
+            assert len(requests) == (3 if initial == "FICX71" else 2)
             return response(final=allegations)
 
         text = question.replace("publicado", criterion)
@@ -486,10 +508,11 @@ def test_structured_comparison_uses_authorized_data():
                 worker = Worker(messages, pool=pool)
                 outcome = worker.run()
             assert outcome.kind == "finished", outcome.text
-            assert dispatched == [(name, {"reference": ref}) for ref in ("X71", "FIC-X71") for name in ("atlas", "delta")]
-            assert len(requests) == 2 and not worker.closing_guard()
-            assert all(item["recuperacion"] == "lectura_mcp_sin_datos" for item in
-                       (receipt.metadata() for receipt in worker.calls.entries[-2:]))
+            assert dispatched == [(name, {"reference": ref}) for ref in (initial, "FIC-X71") for name in ("atlas", "delta")]
+            assert not worker.closing_guard()
+            assert [entry.code for entry in worker.calls.entries[:2]] == ["LECTURA_SIN_DATOS"] * 2
+            recovery = None if initial == "FICX71" else "lectura_mcp_sin_datos"
+            assert all(entry.recovery == recovery for entry in worker.calls.entries[-2:])
             assert "atlas" in outcome.text and "28" in outcome.text and "publicado" in outcome.text
             assert "delta" in outcome.text and "43" in outcome.text and "borrador" in outcome.text
             assert "validez" not in outcome.text and "suspenderse" not in outcome.text

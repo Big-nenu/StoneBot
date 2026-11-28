@@ -2400,7 +2400,6 @@ class Worker:
                         self.events.activity(f"No se ejecutó {tool.name}.")
                 if read and outcome in {"response", "no_text"}:
                     no_data = outcome == "no_text" or empty_read(page_metadata, arguments)
-                    self.empty_mcp_reads.observe(external_name, arguments, tool.inputSchema, user_text, empty=no_data)
                     if no_data:
                         code = "LECTURA_SIN_DATOS"
                         hint = ("Revisa el identificador o el cursor contra el pedido y el esquema. "
@@ -2420,6 +2419,11 @@ class Worker:
                         reported["continuacion"] = continuation
                         reported["cobertura"] = "parcial"
                         partial_reasons.append("No se pudo verificar la continuidad de la paginación.")
+                if read and outcome in {"response", "no_text"}:
+                    observed_data = (page_metadata if not (code or partial_reasons or reported.get("cursor_siguiente")
+                                                           or result.endswith("\n[Resultado recortado]")) else None)
+                    self.empty_mcp_reads.observe(external_name, arguments, tool.inputSchema, user_text,
+                                                 empty=no_data, observed_data=observed_data)
                 if cloud_read_options and outcome == "response":
                     local_evidence.append({"tool": tool.name, "arguments": arguments, "result": result})
                 verify_path = verify_path or destination
