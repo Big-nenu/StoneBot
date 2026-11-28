@@ -1,6 +1,6 @@
 # Plan del paso 5 · Comportamiento agéntico de StoneBot
 
-- **Estado** — Pasos 5.1, 5.2, 5.2.1, 5.3A, 5.4, 5.6, 5.5 y 5.7 implementados. 5.3B aplazado tras revisar la evidencia. 5.8 evaluado de forma independiente. La focal de `1edf03c` confirma los bloqueos y la búsqueda local. El cierre queda pendiente de verificar el recorrido de ranking con un modelo real.
+- **Estado** — Pasos 5.1, 5.2, 5.2.1, 5.3A, 5.4, 5.6, 5.5 y 5.7 implementados. 5.3B aplazado tras revisar la evidencia. 5.8 cerrado sobre `1edf03c` con la evaluación independiente y las regresiones focales conciliadas.
 - **Fecha** — 27 de noviembre de 2026.
 - **Base** — `refactor/stonebot-core` en `307b40a`, con los pasos 0 a 4 completados.
 - **Objetivo** — Que un turno normal pueda descubrir recursos, ejecutar pasos autorizados, recuperarse de fallos y entregar una respuesta comprobable. StoneBot CLI servirá para medir los cambios con Nemotron y Qwen. Desktop y CLI seguirán usando el mismo `ChatSession`, `Worker` y `ToolLoop`.
@@ -134,7 +134,7 @@ Usar `307b40a` como referencia reproducible. Registrar las 31 suites existentes 
 | 5.3B Registro y alias (condicional) | 5.7 | Implementar únicamente si la evidencia justifica registro canónico/migración; de lo contrario documentar aplazamiento. |
 | 5.8 Prompt y evaluación final | anteriores | Ajustar prompt al final; evaluar con rúbrica uniforme, condiciones controladas, casos reservados y paridad Desktop. |
 
-La [validación independiente definitiva](22-validacion-independiente-definitiva-5.8.md) fijó `547f191` frente a `31c5071`. Nemotron obtuvo 12/12 y Qwen 11/12 en la reserva. El [informe de resultados](23-resultados-validacion-independiente-5.8.md) documenta los criterios cumplidos en esa revisión. La [decisión posterior a la regresión focal](25-conciliacion-focal-y-decision-5.8.md) identifica el recorrido pendiente.
+La [validación independiente definitiva](22-validacion-independiente-definitiva-5.8.md) fijó `547f191` frente a `31c5071`. Nemotron obtuvo 12/12 y Qwen 11/12 en la reserva. El [informe de resultados](23-resultados-validacion-independiente-5.8.md) documenta los criterios cumplidos en esa revisión. El [dictamen de cierre](27-cierre-paso-5.8.md) incorpora la verificación posterior de los bloqueos, la búsqueda local y el ranking sobre `1edf03c`.
 
 La CLI conserva el alcance del paso 4, con perfiles separados, entrada de texto y Ollama local. Usar MCP de prueba con datos sintéticos. Mantener las capacidades existentes de Desktop y sus restricciones para proveedores en la nube, memoria y adjuntos. Incluir sus regresiones aunque la evaluación comparativa se ejecute con Ollama local.
 
@@ -172,4 +172,4 @@ En Desktop, repetir con perfil temporal una consulta directa, un encargo con her
 - [x] 5.5 Interfaz de procesos
 - [x] 5.7 Evidencia y respuesta
 - [ ] 5.3B Registro y alias (aplazado, sujeto a evidencia nueva)
-- [ ] 5.8 Prompt y evaluación final (evaluación independiente y focal conciliadas, verificación del ranking pendiente)
+- [x] 5.8 Prompt y evaluación final (cerrado sobre `1edf03c`)

@@ -32,3 +32,5 @@ Los 12 intentos únicos del directorio `%LOCALAPPDATA%/StoneBot-5.8-focal-fundam
 La comprobación que distingue el fallo pendiente es una prueba acotada con ambos modelos sobre `1edf03c`, con datos nuevos y ranking explícito. Debe registrar la llamada a `rank_local_files`, su raíz y rutas, y verificar que el cierre use esas rutas con los tamaños y la cobertura observados. Repetir la campaña completa sin asegurar ese recorrido podría producir otra muestra de inspección y dejar la misma pregunta sin resolver.
 
 El [protocolo focal de ranking](26-validacion-focal-ranking-5.8.md) deja preparado el caso nuevo y el bloque de PowerShell para ejecutarlo en `1edf03c`.
+
+El [dictamen de cierre](27-cierre-paso-5.8.md) registra la conciliación de los seis intentos del ranking y la decisión final de 5.8.

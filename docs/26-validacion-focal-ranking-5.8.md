@@ -104,3 +104,5 @@ Write-Host "$($verificables.Count)/6 con ranking, contexto y ejecución confirma
 ## Verificación previa
 
 Se comprobaron la fixture y ambos bloques PowerShell. El trabajador de `1edf03c` ejecutó el ranking con un proveedor simulado. El evaluador confirmó la prueba positiva, rechazó una raíz incorrecta y un registro sin ranking, y emitió seis filas simuladas distribuidas en tres por modelo. La corrida con Ollama queda pendiente.
+
+El [dictamen de cierre](27-cierre-paso-5.8.md) registra la conciliación de los seis intentos del ranking y la decisión final de 5.8.
