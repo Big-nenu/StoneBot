@@ -1,5 +1,7 @@
 """Regresiones del contexto operativo y la ventana delegada a Ollama."""
 import asyncio
+import json
+from datetime import datetime
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ai_provider import AISettings
 from chat_execution import ChatContext
-from operational_context import OllamaContext, observed_context, operational_prompt
+from operational_context import OllamaContext, local_environment_prompt, observed_context, operational_prompt
 from turn_worker import Worker
 
 
@@ -30,6 +32,44 @@ def test_session_prompt():
     prompt = operational_prompt(AISettings("openrouter"), task={}, project=project, preferences="Prefiero español")
     assert all(value in prompt for value in ("tarea guardada", "openrouter", "Usa tablas", "Prefiero español"))
     assert all(value not in prompt for value in ("RUTA PRIVADA", "CONTINUIDAD PRIVADA", "RECORTAR"))
+
+
+
+def test_environment():
+    home = Path("C:/Users/Example").absolute()
+    cwd = home / "Projects" / "StoneBot"
+    shell = Path("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe").absolute()
+    with (patch("operational_context.platform.system", return_value="Windows"),
+          patch("operational_context.platform.version", return_value="10.0.26100"),
+          patch("operational_context.Path.home", return_value=home),
+          patch("operational_context.Path.cwd", return_value=cwd),
+          patch("operational_context.shutil.which", side_effect=lambda name: str(shell) if name == "powershell.exe" else None)):
+        prompt = local_environment_prompt()
+    data = json.loads(prompt.splitlines()[2].split(": ", 1)[1])
+    assert data["sistema"] == "Windows" and data["version"] == "10.0.26100"
+    assert data["carpeta_personal"] == str(home) and data["directorio_del_proceso"] == str(cwd)
+    assert data["shells_encontrados"] == {"powershell.exe": str(shell)}
+    assert datetime.fromisoformat(data["fecha_hora_local"]).tzinfo is not None
+    assert "no permisos" in prompt
+
+
+async def test_provider_boundary():
+    from ollama import Message
+    for provider, verified in (("ollama", True), ("ollama", False), ("openrouter", False)):
+        messages = [{"role": "system", "content": "Reglas"}, {"role": "user", "content": "Hola."}]
+        worker = Worker(messages, ai=AISettings(provider, "demo"))
+        worker.local_ollama = verified
+        async def fake_chat(**kwargs):
+            assert ("MARCADOR_ENTORNO_PRIVADO" in str(kwargs["messages"])) == verified
+            return SimpleNamespace(message=Message(role="assistant", content="Hola."))
+        with (patch("turn_worker.Client", return_value=SimpleNamespace(chat=fake_chat)),
+              patch("turn_worker.OpenRouter", return_value=SimpleNamespace(chat=fake_chat)),
+              patch("turn_worker.local_environment_prompt", return_value="\nMARCADOR_ENTORNO_PRIVADO") as context,
+              patch.object(worker, "enabled_skills", return_value={}),
+              patch("turn_worker.load_servers", return_value={})):
+            assert await worker.chat() == "Hola."
+            assert context.call_count == int(verified)
+        assert messages[0]["content"] == "Reglas"
 
 
 async def test_compaction_preserves_protocol():
@@ -78,6 +118,8 @@ async def test_trace_observation():
 if __name__ == "__main__":
     test_metadata()
     test_session_prompt()
+    test_environment()
+    asyncio.run(test_provider_boundary())
     asyncio.run(test_compaction_preserves_protocol())
     asyncio.run(test_trace_observation())
     assert "app" not in sys.modules and "PySide6.QtWidgets" not in sys.modules

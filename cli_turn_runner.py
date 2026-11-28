@@ -153,7 +153,7 @@ def confirm(request, stdin, stderr):
     info = permission_details({"operación": label, "servidor": request.get("server"), "argumentos": arguments}, secrets)
     print(json.dumps(info, ensure_ascii=True, indent=2), file=stderr)
     print("¿Permitir una vez? [s/N]", file=stderr, flush=True)
-    request["approved"] = stdin.readline().strip().casefold() == "s"
+    request["approved"] = stdin.readline().strip().casefold() in {"s", "sí", "si", "y", "yes"}
 
 
 def run_turn(session, plan, stdin, stderr, *, verbose=False):

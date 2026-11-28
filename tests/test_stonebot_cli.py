@@ -20,7 +20,7 @@ import stonewave_memory
 import turn_worker
 from ai_provider import AISettings
 from chat_session import ChatSession
-from cli_turn_runner import run_turn
+from cli_turn_runner import confirm, run_turn
 from engine_harness import call, reply
 from history import History
 from stonebot_engine import safety
@@ -76,6 +76,21 @@ def test_persistence_and_model(root):
     assert invoke(root, [], Terminal("Hola\n/salir\n"), model)[0] == 0
     assert models[-1] == "demo:preferido" and settings.read_bytes() == ini
     assert invoke(root, ["--chat", "999"], Terminal(), model)[0] == 1
+
+
+
+def test_confirmation_variants(root):
+    for value in ("s", "SÍ", "si", "y", "yes", " sí "):
+        request = {"operation": "prueba"}
+        confirm(request, Terminal(value + "\n"), io.StringIO())
+        assert request["approved"] is True and request["remember"] is False
+    for value in ("", "n", "no", "maybe", "sí pero no"):
+        request = {"operation": "prueba"}
+        confirm(request, Terminal(value + "\n"), io.StringIO())
+        assert request["approved"] is False and request["remember"] is False
+    request = {"operation": "prueba"}
+    confirm(request, io.StringIO("sí\n"), io.StringIO())
+    assert request["approved"] is False and request["remember"] is False
 
 
 def test_permissions_and_trace(root):
@@ -185,7 +200,7 @@ def test_interrupt(root):
 
 
 if __name__ == "__main__":
-    for test in (test_persistence_and_model, test_permissions_and_trace, test_http_uses_only_environment,
+    for test in (test_persistence_and_model, test_confirmation_variants, test_permissions_and_trace, test_http_uses_only_environment,
                  test_reopen_interrupted_execution, test_interrupt):
         with TemporaryDirectory() as folder, patch.object(safety, "_cli_root", None):
             root = Path(folder).resolve() / "cli"

@@ -24,7 +24,9 @@ StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con
 
 La revisión posterior al paso 5.8 conserva el ciclo compartido, los permisos, los límites y el registro verificable de operaciones. El cierre conversacional comunica los resultados y las limitaciones en lenguaje natural; los estados técnicos de las llamadas permanecen en la traza y el diario de ejecución. Las afirmaciones de ejecución sin respaldo siguen rechazándose. Los datos necesarios para responder y las referencias de procesos se conservan.
 
-Este cambio no modifica todavía la selección de fuentes, la disponibilidad de herramientas ni las capacidades nativas. Tampoco reescribe los chats anteriores.
+El prompt del agente orienta a resolver el objetivo, elegir herramientas disponibles, interpretar errores reales y continuar cuando exista una alternativa autorizada. El entorno de Windows (versión, fecha local, carpeta personal, directorio del proceso y shells encontrados) se incorpora al turno solo tras verificar Ollama local. Es contexto, no una autorización de acceso. La CLI acepta s, sí, si, y y yes como confirmaciones explícitas de una sola operación; una entrada vacía o no interactiva sigue denegando.
+
+Esta revisión no modifica todavía la selección de fuentes, la disponibilidad de herramientas ni las capacidades nativas. Tampoco reescribe los chats anteriores.
 
 ## Hoja de ruta
 

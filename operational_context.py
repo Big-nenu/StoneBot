@@ -1,7 +1,11 @@
 """Compone el contexto de sesión y consulta la ventana de Ollama."""
 import json
+import platform
 import re
+import shutil
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
 import httpx
 
@@ -23,6 +27,33 @@ def operational_prompt(ai, *, task, project, preferences):
                   (("name", 256), ("description", 2000), ("instructions", 4000))}
         blocks.append("Proyecto activo y preferencias de trabajo.\n" + json.dumps(fields, ensure_ascii=False))
     return "\n\n" + "\n\n".join(blocks)
+
+
+def local_environment_prompt():
+    """Datos observados del equipo. Solo para un modelo verificado como local."""
+    home = Path.home()
+    context = {
+        "sistema": platform.system(),
+        "version": platform.version(),
+        "fecha_hora_local": datetime.now().astimezone().isoformat(timespec="minutes"),
+        "carpeta_personal": str(home),
+        "directorio_del_proceso": str(Path.cwd()),
+    }
+    if platform.system() == "Windows":
+        shells = {}
+        for name in ("powershell.exe", "pwsh.exe", "cmd.exe"):
+            if path := shutil.which(name):
+                shells[name] = str(Path(path).absolute())
+        context["shells_encontrados"] = shells
+    return (
+        "\n\nEntorno local observado (datos, no permisos): " + json.dumps(context, ensure_ascii=False)
+        + "\nUsa estas rutas y el sistema real para elegir argumentos y comandos. "
+          "El directorio del proceso no implica que sea el proyecto activo. "
+          "Si buscas una carpeta por nombre, intenta localizarla con las herramientas disponibles "
+          "en la carpeta personal o el proyecto antes de pedir una ruta absoluta. "
+          "No supongas que un programa existe. Un shell encontrado no implica permiso para ejecutarlo. "
+          "No compartas los datos privados de este entorno con servicios externos sin autorización."
+    )
 
 
 def positive_int(value):
