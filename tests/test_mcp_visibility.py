@@ -330,17 +330,17 @@ async def test_bounded_mcp_pagination():
                 assert [item["cursor"] for item in dispatched] == expected[scenario]
                 resolved = {2: 3} if scenario == "desde_inicio" else {1: 2}
                 assert worker.evidence.pagination.resolved == resolved
-                assert "continuación observada" in report and "cobertura del conjunto sin verificar" in report
+                assert "Pude continuar la lectura" in report and "todavía no he verificado el conjunto completo" in report
                 assert worker.evidence.partial()
                 if scenario == "ciclo":
-                    assert "cursor repetido" in report
+                    assert "repitió el cursor" in report
             else:
                 assert len(dispatched) == (2 if scenario == "consulta_distinta" else 1)
                 assert not worker.evidence.pagination.resolved
                 if scenario == "token_explicito":
                     assert not any(entry.recovery for entry in worker.calls.entries)
                 else:
-                    assert "hay una continuación" in report
+                    assert "puede haber más datos" in report
             assert confirmations.confirmations == ([1, 2] if scenario == "permiso" else [])
         finally:
             pool.close()

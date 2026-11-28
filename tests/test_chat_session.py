@@ -44,7 +44,7 @@ def test_s3_pending_effect(session):
     worker.execution.dispatched()
     result = session.complete_turn(TurnOutcome("finished", "Listo."), worker)
     assert result.saved and result.finish_execution is None
-    assert "comprobar el efecto de guardar" in session.history.messages(session.chat_id)[-1]["content"]
+    assert "No repetiré la acción sin comprobar su estado." in session.history.messages(session.chat_id)[-1]["content"]
     assert session.history.execution_context(session.chat_id)[1] is not None
 
 

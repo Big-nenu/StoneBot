@@ -102,7 +102,7 @@ def test_permissions_and_trace(root):
             return call(name, text=SECRET)
         status, output, stderr = invoke(root, ["--verbose"], stdin, model)
         assert status == 0 and "Terminado." not in output, (output, stderr)
-        assert ("pendiente de comprobación" if approved else "permiso denegado") in output
+        assert ("no puedo confirmar el resultado de una operación" if approved else "no tenía autorización") in output
         assert marker.exists() == approved
         assert observed and ("Marca escrita" in observed[-1]) == approved
         events = [json.loads(line) for line in stderr.splitlines() if line.startswith('{"evento":')]
@@ -153,7 +153,7 @@ def test_reopen_interrupted_execution(root):
     status, output, stderr = invoke(root, ["--chat", str(session.chat_id), "--model", "demo:2"],
                                     Terminal("Continúa con el encargo anterior.\n/salir\n"), model)
     assert status == 0 and len(calls) == 2, (output, stderr)
-    assert "Hay un encargo interrumpido" in output and "comprobar el efecto de guardar_demo" in output
+    assert "Hay un encargo interrumpido" in output and "No repetiré la acción sin comprobar su estado." in output
     _, pending = session.history.execution_context(session.chat_id)
     assert pending[0] == original_id and pending[2]["scope"][3] == project_id
     assert pending[2]["continuations"] == ["Continúa con el encargo anterior."]

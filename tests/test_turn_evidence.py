@@ -67,7 +67,7 @@ def test_process():
     preview = json.loads(ToolResult(json.dumps(data), evidence=metadata).model_text())
     assert preview["evidencia"]["codigo"] == 19 and preview["evidencia"]["estado"] == "terminado"
     answer = evidence.answer("Terminó con éxito y código 0.", [], stopped=False, preserve=False)
-    assert answer.startswith("Estado del proceso: **terminado** · Código de terminación: **19**")
+    assert answer.startswith("El proceso terminó con código **19**.")
     assert "    código 0" in answer and "con éxito" not in answer
     assert "    <script>dato</script>" in answer
 
@@ -80,7 +80,7 @@ def test_unverified():
     trace = trace_payload("resultado", {"evidencia_observada": metadata})["evidencia_observada"]["campos"]
     assert trace["observacion"] == 1 and trace["cobertura"] == "parcial" and trace["truncado"]
     assert "interno-privado" not in str(trace)
-    assert "efecto sin confirmación independiente" in evidence.answer("Respuesta.", [], stopped=False, preserve=False)
+    assert "no pude verificar que el cambio se realizara" in evidence.answer("Respuesta.", [], stopped=False, preserve=False)
 
 
 def test_stalled_page():
@@ -90,7 +90,7 @@ def test_stalled_page():
               "continuacion": "cursor repetido", "cursor_siguiente": None}
     evidence.record("mcp_buscar", {}, ToolResult(data, evidence=fields), None)
     summary = evidence.answer("El total del catálogo es 25.", [], stopped=False, preserve=False)
-    assert "cursor repetido" in summary and "total quedan sin verificar" in summary and "ANAQUEL" in summary
+    assert "repitió el cursor" in summary and "No puedo confirmar el total" in summary and "ANAQUEL" in summary
     assert "25" not in summary
 
 
@@ -145,8 +145,8 @@ def test_mcp_cursor_chains():
     assert pagination.blocked("mcp_catalogo", {"filter": "alfa", "pageToken": b})
     assert not pagination.blocked("mcp_catalogo", {"filter": "beta", "pageToken": b})
     answer = evidence.answer("", [], stopped=False, preserve=True)
-    assert "continuación observada en la observación 5 · cobertura del conjunto sin verificar" in answer
-    assert "cursor repetido" in answer
+    assert "Pude continuar la lectura, pero todavía no he verificado el conjunto completo." in answer
+    assert "repitió el cursor" in answer
 
 
 if __name__ == "__main__":

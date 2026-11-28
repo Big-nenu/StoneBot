@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from ai_provider import PROVIDERS
 from turn_events import TurnOutcome
+from tool_execution import PENDING_EFFECT_NOTE
 from chat_execution import ChatExecution
 from chat_preferences import load_instructions
 from diagnostics import record
@@ -207,9 +208,8 @@ class ChatSession:
 
         execution = getattr(worker, "execution", None)
         unresolved = execution.unconfirmed() if execution else []
-        if unresolved and not interrupted:
-            names = ", ".join(dict.fromkeys(step["tool"] for step in unresolved))
-            text += f"\n\nStoneBot dejó pendiente comprobar el efecto de {names}. Al reanudar conservará el registro para evitar repetir la acción."
+        if unresolved and not interrupted and PENDING_EFFECT_NOTE not in text:
+            text += "\n\n" + PENDING_EFFECT_NOTE
         finish = None
         incomplete = outcome.reason in {"presupuesto_agotado", "sin_progreso", "proveedor"}
         if execution and execution.version and not (unresolved or interrupted or self.turn_failed or incomplete):

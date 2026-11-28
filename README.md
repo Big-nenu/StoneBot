@@ -20,6 +20,12 @@ StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con
 - **Aplicación propia de Windows:** StoneBot no depende de la interfaz de Cline, Hermes ni Claude.
 - **Núcleo independiente de la ventana:** cerrar la ventana lo deja en segundo plano; «Salir» detiene el proceso.
 
+## Revisión arquitectónica del núcleo
+
+La revisión posterior al paso 5.8 conserva el ciclo compartido, los permisos, los límites y el registro verificable de operaciones. El cierre conversacional comunica los resultados y las limitaciones en lenguaje natural; los estados técnicos de las llamadas permanecen en la traza y el diario de ejecución. Las afirmaciones de ejecución sin respaldo siguen rechazándose. Los datos necesarios para responder y las referencias de procesos se conservan.
+
+Este cambio no modifica todavía la selección de fuentes, la disponibilidad de herramientas ni las capacidades nativas. Tampoco reescribe los chats anteriores.
+
 ## Hoja de ruta
 
 La [hoja de ruta de mejora arquitectónica](docs/03-hoja-de-ruta-arquitectura.md) recoge las seis fases del agente, su estado y los criterios de aceptación.

@@ -95,6 +95,10 @@ def test_preserves_pending(root):
         assert outcome.kind == "finished" and outcome.reason == "presupuesto_agotado"
         assert outcome.evidence == "sin_confirmar" and "id-sintetico" in outcome.text
         assert session.complete_turn(outcome, worker).finish_execution is None
+        saved = session.history.messages(session.chat_id)[-1]["content"]
+        assert saved.count("No repetiré la acción sin comprobar su estado.") == 1
+        assert "Estado de las operaciones según StoneBot" not in saved
+        assert "efecto de iniciar_proceso" not in saved
         pending = session.history.execution_context(session.chat_id)[1]
         assert pending[2]["steps"][0]["status"] == "sin confirmar"
 

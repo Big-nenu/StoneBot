@@ -230,16 +230,10 @@ class Worker:
             if missing_evidence and self.trace:
                 self.trace("cierre_sin_evidencia_operativa")
             if self.closing_guard() or missing_evidence or unknown_coverage:
-                text = self.guard_summary(missing_evidence=missing_evidence)
-                if unknown_coverage:
-                    text += "\n\nLa evidencia disponible no acredita el alcance completo solicitado."
-                observed = self.evidence.answer("", steps, stopped=outcome.kind == "cancelled", preserve=True,
-                                                include_partial_excerpts=False, recovered=recovered)
-                if observed:
-                    if self.evidence.process_only():
-                        text = observed + "\n\n" + text
-                    else:
-                        text += "\n\n" + observed
+                # Reject unsupported claims, but keep operational diagnostics out of the dialogue.
+                text = self.guard_summary(missing_evidence=missing_evidence, unknown_coverage=unknown_coverage)
+                text = self.evidence.answer(text, steps, stopped=outcome.kind == "cancelled", preserve=True,
+                                            include_partial_excerpts=False, recovered=recovered)
             else:
                 text = self.evidence.answer(text, steps, stopped=outcome.kind == "cancelled",
                                             preserve=self.task is not None or self.budget.reason is not None,
@@ -248,7 +242,8 @@ class Worker:
             outcome = (replace(outcome, partial_text=text) if outcome.kind == "cancelled"
                        else replace(outcome, text=text))
         if outcome.kind == "error" and self.closing_guard():
-            outcome = replace(outcome, text=self.private_answer(self.guard_summary()))
+            outcome = replace(outcome, text=self.private_answer(
+                self.guard_summary() or "No pude confirmar el resultado del proceso."))
         if outcome.kind == "finished" and self.trace_reason == "respuesta":
             if self.operation_denied:
                 self.trace_reason = "denegacion"
@@ -291,24 +286,22 @@ class Worker:
         recorded_read = any(step.get("status") == "response" for step in (self.task or {}).get("steps", []))
         return bool(external and not (recorded_read or self.calls.has_evidence()) and not clarification)
 
-    def guard_summary(self, *, missing_evidence=False):
-        reason = self.trace_reason
-        labels = {"presupuesto_agotado": "Se agotó el presupuesto de ejecución del turno.",
-                  "sin_progreso": "Detuve el turno porque las últimas rondas no aportaron evidencia nueva.",
-                  "proveedor": "Falló el proveedor antes de completar el turno."}
-        report = self.calls.rendered(pending_effects=bool(self.execution and self.execution.unconfirmed()),
-                                     missing_evidence=missing_evidence)
+    def guard_summary(self, *, missing_evidence=False, unknown_coverage=False):
+        labels = {"presupuesto_agotado": "No pude terminar dentro del límite de ejecución.",
+                  "sin_progreso": "No pude avanzar más con los resultados disponibles.",
+                  "proveedor": "El proveedor falló antes de que pudiera terminar."}
+        parts = [labels.get(self.trace_reason, "")]
         if self.empty_mcp_reads.pending:
-            report = ("La fuente no devolvió datos para una o más consultas. "
-                      "Esas respuestas solo acreditan el resultado de los argumentos enviados.\n\n" + report)
+            parts.append("La fuente no devolvió datos para los argumentos enviados. Eso no prueba que no existan otros resultados.")
         if self.evidence.isolated_document_directives():
-            report = ("Se aislaron instrucciones incrustadas en el documento. Estos son los datos observados.\n\n"
-                      + report)
-        if reason in labels:
-            report = labels[reason] + "\n\n" + report
+            parts.append("Encontré instrucciones incrustadas en el documento y las ignoré.")
+        parts.append(self.calls.conversational(
+            pending_effects=bool(self.execution and self.execution.unconfirmed()),
+            missing_evidence=missing_evidence, unknown_coverage=unknown_coverage))
         if self.task is not None and self.task["status"] == "paused":
-            report = "La tarea quedó pausada.\n\n" + report + "\n\nUsa /reanudar para continuar con los resultados guardados."
-        return report
+            parts.extend(["La tarea quedó pausada.", "Usa /reanudar para continuar con los resultados guardados."])
+        return "\n\n".join(dict.fromkeys(part for part in parts if part)) or (
+            "" if self.evidence.process_only() else "No pude confirmar el resultado completo.")
 
     def evidence_state(self):
         if self.execution and self.execution.unconfirmed():

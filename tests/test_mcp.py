@@ -562,8 +562,8 @@ def test_stdio_chat_and_permissions():
                 outputs.append(finished_text(worker))
                 assert not marker.exists() and confirm.await_count == 1
                 outputs.append(finished_text(worker))
-            assert "permiso denegado" in outputs[0] and "Eco MCP: hola" in outputs[0]
-            assert "pendiente de comprobación" in outputs[1] and "Terminado" not in outputs[1]
+            assert "no tenía autorización" in outputs[0] and "Eco MCP: hola" in outputs[0]
+            assert "no puedo confirmar el resultado de una operación" in outputs[1] and "Terminado" not in outputs[1]
             assert confirm.await_count == 2
             assert personal.read_text(encoding="utf-8") == "datos de prueba"
             assert marker.read_text(encoding="utf-8") == "aprobado"
@@ -588,7 +588,7 @@ def test_stdio_chat_and_permissions():
             with (patch.object(turn_worker, "Client", return_value=SimpleNamespace(chat=stale_call)),
                   patch.object(worker, "confirm_external", confirm)):
                 outputs.append(finished_text(worker))
-            assert "fuera del catálogo vigente" in outputs[-1]
+            assert "La herramienta solicitada no está disponible en este turno." in outputs[-1]
             assert confirm.await_count == 2 and marker.read_text(encoding="utf-8") == "aprobado"
             manage("revoke-read", "example", "echo")
             assert mcp_client.load_servers()["example"]["read_tools"] == []

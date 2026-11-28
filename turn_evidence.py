@@ -133,16 +133,28 @@ class Evidence:
         for run_id, fields in latest.items():
             state = fields["estado"]
             code = fields["codigo"]
-            line = f"Estado del proceso: **{state}** · Código de terminación: **{code if code is not None else 'sin registrar'}**"
-            line += f" · ID `{run_id}`."
+            if state == "terminado":
+                line = f"El proceso terminó con código **{code}**." if code is not None else (
+                    "El proceso terminó, pero no pude comprobar su código de salida.")
+            elif state == "preparando":
+                line = "Todavía no puedo confirmar que el proceso haya comenzado."
+            elif state == "cancelado":
+                line = "El proceso fue cancelado."
+            elif state == "fallido":
+                line = "El proceso terminó con un error registrado."
+            elif state == "ejecutando":
+                line = "El proceso sigue en ejecución."
+            else:
+                line = f"El estado registrado del proceso es {state}."
+            if state != "terminado" and code is not None:
+                line += f" Código de salida: **{code}**."
+            line += f" Referencia: `{run_id}`."
             if fields.get("cancelacion_solicitada") and state not in TERMINAL:
-                line += " Cancelación solicitada."
-            if state == "preparando":
-                line += " Inicio aún sin confirmar."
+                line += " Hay una solicitud de cancelación, pero aún no puedo confirmar que se haya detenido."
             if fields.get("truncada"):
-                line += " El supervisor alcanzó el límite de salida retenida."
+                line += " Solo se conservó una parte de la salida."
             if fields.get("cursor_siguiente") is not None:
-                line += f" Cursor para continuar: {fields['cursor_siguiente']}."
+                line += f" Puedes continuar la lectura desde el cursor {fields['cursor_siguiente']}."
             output = self.process_output(process, run_id)
             if output:
                 line += "\n\nSalida observada\n\n" + "\n".join("    " + row for row in output[:3000].splitlines())
@@ -163,32 +175,33 @@ class Evidence:
         if reports and self.process_only() and not (stopped or preserve):
             return "\n\n".join(dict.fromkeys(reports))
         for fields, partial in self.limitations(recovered)[-5:]:
-            line = f"Observación {fields['observacion']} · {fields['procedencia']}"
             if partial:
-                line += " · datos parciales"
+                reports.append("No puedo confirmar que la información esté completa.")
                 if fields.get("truncado"):
-                    line += " · resultado truncado"
-                continued = self.pagination.resolved.get(fields["observacion"])
-                if continued:
-                    line += f" · continuación observada en la observación {continued} · cobertura del conjunto sin verificar"
+                    reports.append("La fuente recortó parte del resultado.")
+                if self.pagination.resolved.get(fields["observacion"]):
+                    reports.append("Pude continuar la lectura, pero todavía no he verificado el conjunto completo.")
                 elif fields.get("cursor_siguiente") is not None:
-                    line += " · hay una continuación indicada por la herramienta"
+                    reports.append("La fuente indica que puede haber más datos para continuar la consulta.")
                 if fields.get("continuacion") == "cursor repetido":
-                    line += " · cursor repetido; el recorrido quedó sin verificar"
+                    reports.append("La fuente repitió el cursor y no pude completar el recorrido.")
                 if fields.get("continuacion") == "cursor no coincide":
-                    line += " · el cursor devuelto difiere del solicitado"
-            if fields.get("efecto"):
-                line += f" · efecto {fields['efecto']}"
-            reports.append(line + ".")
+                    reports.append("La fuente devolvió un cursor distinto del solicitado.")
+            if fields.get("efecto") in {"sin confirmación independiente", "sin confirmar"}:
+                reports.append("La fuente respondió, pero no pude verificar que el cambio se realizara.")
+            elif fields.get("efecto") == "denegado":
+                reports.append("La operación no fue autorizada.")
         if not stopped and self.partial_mcp_only():
-            reports.append("La cobertura del conjunto y su total quedan sin verificar.")
+            reports.append("No puedo confirmar el total del conjunto.")
             excerpts = (dict.fromkeys(data["extracto"] for _, _, data in self.observations if data.get("extracto"))
                         if include_partial_excerpts else {})
             for excerpt in list(excerpts)[-3:]:
-                reports.append("Extracto recibido\n\n" + "\n".join(
+                reports.append("Datos recibidos:\n\n" + "\n".join(
                     "    " + row for row in CONTROL_CHARS.sub("", excerpt).splitlines()))
             if not preserve:
                 return "\n\n".join(dict.fromkeys(reports))
         if reports:
-            return "\n\n".join([*dict.fromkeys(reports), text.removeprefix(RESULT_HEADER)]).strip()
+            body = text.removeprefix(RESULT_HEADER)
+            details = [part for part in dict.fromkeys(reports) if part not in body.split("\n\n")]
+            return "\n\n".join(part for part in [body, *details] if part).strip()
         return text

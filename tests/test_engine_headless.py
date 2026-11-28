@@ -62,7 +62,7 @@ def test_e3_unknown_tool(root):
     [result] = tool_results(model, 1, name)
     assert result.startswith("Herramienta desconocida o no disponible")
     [(kind, answer)] = events.outcome()
-    assert kind == "finished" and "fuera del catálogo vigente" in answer
+    assert kind == "finished" and "La herramienta solicitada no está disponible en este turno." in answer
     assert "Continué el turno." not in answer
 
 
@@ -134,7 +134,8 @@ def test_e8_tool_round_budget(root):
     assert len([row for row in model.requests[3]["messages"]
                 if isinstance(row, dict) and row["role"] == "tool"]) == 3
     [(channel, answer)] = events.outcome()
-    assert channel == "finished" and "no aportaron evidencia" in answer, events.events
+    assert channel == "finished" and "No pude avanzar más con los resultados disponibles." in answer, events.events
+    assert events.result.reason == "sin_progreso"
 
 
 def test_e9_pause_task(root):

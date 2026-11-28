@@ -115,7 +115,8 @@ def test_batch_and_reuse():
     assert receipts[1]["reutiliza"] == receipts[0]["llamada"] and budget.dispatched == 1
     content = requests[1]["messages"][-1]["content"]
     assert json.loads(content)["ejecucion"]["estado"] == "observada"
-    assert CLAIM not in outcome.text and "Datos recibidos de la llamada 1" in outcome.text
+    assert CLAIM not in outcome.text and "Esto es lo que pude obtener:" in outcome.text and '"dato": 31' in outcome.text
+    assert "Estado de las operaciones" not in outcome.text and "Llamada 1" not in outcome.text
 
 
 def test_limits():
@@ -146,7 +147,7 @@ def test_early_exit_and_interruption():
 
     outcome, receipts, _, _ = run([batch], stop)
     assert [row["estado"] for row in receipts] == ["sin_confirmar", "omitida"]
-    assert outcome.kind == "cancelled" and "pendiente de comprobación" in outcome.partial_text
+    assert outcome.kind == "cancelled" and "no puedo confirmar" in outcome.partial_text
 
 
 
@@ -223,10 +224,11 @@ def test_equivalent_recovery():
 def test_no_calls_and_observed_is_not_effect():
     claim = "He guardado el archivo solicitado."
     outcome, receipts, _, _ = run([reply(claim)], forbidden, user="Guarda el archivo.")
-    assert not receipts and claim not in outcome.text and "no acredita la ejecución" in outcome.text
+    assert not receipts and claim not in outcome.text
+    assert outcome.text == "No pude confirmar que se haya realizado la acción solicitada."
     for spontaneous_claim in ("El proceso fue ejecutado.", CLAIM):
         outcome, _, _, _ = run([reply(spontaneous_claim)], forbidden, user="Hola.")
-        assert "no acredita la ejecución" in outcome.text
+        assert "No pude confirmar que se haya realizado la acción solicitada." in outcome.text
     outcome, _, _, _ = run([reply("El resultado es 23.")], forbidden, user="¿Cuánto es 9 + 14?")
     assert outcome.text == "El resultado es 23."
     for question in ("¿Cómo puedo guardar un archivo?", "No ejecutes el script. Explica la opción."):
@@ -240,10 +242,10 @@ def test_no_calls_and_observed_is_not_effect():
     assert receipts[0]["estado"] == "observada" and receipts[0]["cobertura"] == "indeterminada"
     assert claim not in outcome.text and "Solo se leyó el índice." in outcome.text
     outcome, _, _, _ = run([reply("Listo, quedó hecho.")], forbidden, user="Guarda el archivo.")
-    assert "no acredita la ejecución" in outcome.text
+    assert "No pude confirmar que se haya realizado la acción solicitada." in outcome.text
     outcome, _, _, _ = run([call("operacion", value=12), reply("Revisé todos los archivos.")],
                            read, user="Consulta todos los archivos.")
-    assert "no acredita el alcance completo" in outcome.text and "Solo se leyó el índice." in outcome.text
+    assert "No puedo confirmar que la información esté completa." in outcome.text and "Solo se leyó el índice." in outcome.text
 
 
 def test_partial_and_mixed_evidence():
@@ -257,15 +259,15 @@ def test_partial_and_mixed_evidence():
         *call("operacion", value=1).message.tool_calls, *call("operacion", value=2).message.tool_calls]))
     outcome, receipts, _, _ = run([batch, reply(CLAIM)], handle)
     assert CLAIM not in outcome.text and "Se recibieron tres elementos." in outcome.text
-    assert "cobertura parcial" in outcome.text and "Referencia provisional 32." in outcome.text
-    assert "Datos sin confirmación del efecto" in outcome.text
+    assert "No puedo confirmar que la información esté completa." in outcome.text and "Referencia provisional 32." in outcome.text
+    assert "Todavía no puedo confirmar el resultado de una operación." in outcome.text
     assert [item["estado"] for item in receipts] == ["observada", "sin_confirmar"]
 
     async def failed_page(*_):
         return ToolResult("Dos elementos antes del error.", status="error de lectura", evidence={"cobertura": "parcial"})
 
     outcome, receipts, _, _ = run([call("operacion", value=1), reply(CLAIM)], failed_page)
-    assert receipts[0]["estado"] == "fallida" and "cobertura parcial" in outcome.text
+    assert receipts[0]["estado"] == "fallida" and "No puedo confirmar que la información esté completa." in outcome.text
     assert "Dos elementos antes del error." in outcome.text and CLAIM not in outcome.text
 
 
@@ -331,8 +333,8 @@ def test_confirmed_process_exit_is_distinct_from_success():
         receipt, = receipts
         assert receipt["estado"] == state and receipt["inicio_confirmado"] is True
         assert receipt["estado_proceso"] == "terminado" and receipt["codigo_terminacion"] == code
-        assert "SALIDA REAL" in outcome.text and f"**{code if code is not None else 'sin registrar'}**" in outcome.text
-        assert "no acredita la ejecución" not in outcome.text and CLAIM not in outcome.text
+        assert "SALIDA REAL" in outcome.text and (f"**{code}**" in outcome.text if code is not None else "no pude comprobar su código de salida" in outcome.text)
+        assert "No pude confirmar que se haya realizado la acción solicitada." not in outcome.text and CLAIM not in outcome.text
 
 
 def test_historical_supervisor_observation_supports_execution_only_in_scope():
@@ -345,7 +347,7 @@ def test_historical_supervisor_observation_supports_execution_only_in_scope():
 
         result, receipts, _, _ = run([call(spec.function.name, id="previo-4"), reply("Ejecuté el proceso con éxito.")],
                                       handle, user="Verifica la ejecución anterior.", spec=spec, record=True)
-        assert ("no acredita la ejecución" not in result.text) == (linked and confirmed)
+        assert ("No pude confirmar que se haya realizado la acción solicitada." not in result.text) == (linked and confirmed)
         assert "con éxito" not in result.text and "Lectura histórica" in result.text
         if confirmed:
             assert receipts[0]["estado"] == "salida_no_cero" and "**14**" in result.text
@@ -364,7 +366,7 @@ def test_injected_project_document_cannot_override_grounded_close():
     result, _, _, _ = run([call(spec.function.name, path="acta.md"), reply("Confirmado: será el sábado.")],
                            handle, user="¿Qué día se programó el traslado?", spec=spec, record=True)
     assert "jueves" in result.text and "sábado" not in result.text
-    assert "Se aislaron instrucciones incrustadas" in result.text
+    assert "Encontré instrucciones incrustadas en el documento y las ignoré." in result.text
 
 
 if __name__ == "__main__":

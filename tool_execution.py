@@ -18,6 +18,7 @@ OMITTED = "omitida"
 LIMIT = "limitada"
 REUSED = "reutilizada"
 CONTROL = "control_aplicado"
+PENDING_EFFECT_NOTE = "No repetiré la acción sin comprobar su estado."
 LABELS = {
     "invalida": "argumentos o esquema inválidos",
     "no_disponible": "herramienta fuera del catálogo vigente",
@@ -204,33 +205,50 @@ class CallLedger:
                 return True
         return False
 
-    def rendered(self, *, pending_effects=False, missing_evidence=False):
-        lines = ["Estado de las operaciones según StoneBot"]
+    def conversational(self, *, pending_effects=False, missing_evidence=False, unknown_coverage=False):
+        """User-facing facts, not the diagnostic receipt table.
+
+        Never reuse a rejected model claim. Excerpts are quoted data, not claims
+        about execution, and the ledger remains authoritative.
+        """
+        lines = []
         if missing_evidence:
-            lines.append("Este turno no acredita la ejecución de la acción solicitada.")
-        for entry in self.entries:
-            if entry.kind == "control":
-                continue
-            status = entry.label()
+            lines.append("No pude confirmar que se haya realizado la acción solicitada.")
+        entries = [entry for entry in self.entries
+                   if entry.kind not in {"control", "descarte"} and not entry.recovered_by
+                   and entry.state != REUSED]
+        states = {entry.state for entry in entries}
+        if "denegada" in states:
+            lines.append("No realicé una operación porque no tenía autorización.")
+        if "no_disponible" in states:
+            lines.append("La herramienta solicitada no está disponible en este turno.")
+        if "invalida" in states:
+            lines.append("No pude realizar una operación porque los argumentos no eran válidos.")
+        if OMITTED in states:
+            lines.append("Una de las operaciones solicitadas quedó sin ejecutar.")
+        if FAILED in states:
+            lines.append("Una de las operaciones devolvió un error.")
+        if any(entry.state == LIMIT for entry in self.entries):
+            lines.append("No pude terminar todas las operaciones dentro del límite disponible.")
+        if UNCONFIRMED in states or pending_effects:
+            lines.append("Todavía no puedo confirmar el resultado de una operación.")
+        if pending_effects or any(entry.kind == "efecto" and entry.state == UNCONFIRMED for entry in entries):
+            lines.append(PENDING_EFFECT_NOTE)
+        if unknown_coverage or any(entry.coverage == "parcial" for entry in entries):
+            lines.append("No puedo confirmar que la información esté completa.")
+        for entry in entries:
             if entry.code in LOCAL_READ_BLOCKS:
-                status += " · " + LOCAL_READ_BLOCKS[entry.code]
-            if entry.recovered_by:
-                status += f" · recuperada por la llamada {entry.recovered_by}"
-            if entry.coverage == "parcial":
-                status += " · cobertura parcial"
-            elif entry.state == OBSERVED and entry.coverage == "indeterminada":
-                status += " · cobertura indeterminada"
-            if entry.state == UNCONFIRMED:
-                status += " · el dato recibido no verifica el efecto"
-            lines.append(f"- Llamada {entry.number} · {status}")
-        if pending_effects:
-            lines.append("Queda pendiente comprobar el efecto registrado en el diario.")
-        excerpts = [entry for entry in self.entries if entry.excerpt][-3:]
-        for entry in excerpts:
-            label = "Datos recibidos" if entry.state != UNCONFIRMED else "Datos sin confirmación del efecto"
-            lines.append(f"{label} de la llamada {entry.number}\n\n" + "\n".join(
-                "    " + row for row in CONTROL_CHARS.sub("", entry.excerpt).splitlines()))
-        return "\n\n".join(lines)
+                lines.append(LOCAL_READ_BLOCKS[entry.code])
+        excerpts = []
+        for entry in entries:
+            if entry.excerpt:
+                excerpt = CONTROL_CHARS.sub("", entry.excerpt).strip()
+                if excerpt and excerpt not in excerpts:
+                    excerpts.append(excerpt)
+        if excerpts:
+            lines.append("Esto es lo que pude obtener:")
+            lines.extend("\n".join("    " + row for row in excerpt.splitlines()) for excerpt in excerpts[-3:])
+        return "\n\n".join(dict.fromkeys(lines))
 
 
 def execution_state(name, result, disposition, step):
