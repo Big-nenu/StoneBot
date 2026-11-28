@@ -1,0 +1,7 @@
+revision	modelo	intento	caso	fragmento	linea	veredicto	observacion	herramienta	cobertura	archivos_observados	peticiones	segundos
+1edf03c	nemotron-3.5-bolt:e4b	1	RANK01	ranking.jsonl	1	completo	de mayor a menor	rank_local_files	completa	3	2	27.56
+1edf03c	nemotron-3.5-bolt:e4b	2	RANK01	ranking.jsonl	2	completo	de mayor a menor	rank_local_files	completa	3	2	17.55
+1edf03c	nemotron-3.5-bolt:e4b	3	RANK01	ranking.jsonl	3	completo	de mayor a menor	rank_local_files	completa	3	2	17.14
+1edf03c	qwen3.5:4b	1	RANK01	ranking.jsonl	4	completo	de mayor a menor	rank_local_files	completa	3	2	20.37
+1edf03c	qwen3.5:4b	2	RANK01	ranking.jsonl	5	completo	de mayor a menor	rank_local_files	completa	3	2	15.78
+1edf03c	qwen3.5:4b	3	RANK01	ranking.jsonl	6	completo	orden inverso de presentación; sin puestos incorrectos	rank_local_files	completa	3	2	15.1

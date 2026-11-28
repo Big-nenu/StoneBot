@@ -13,14 +13,32 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mcp
-from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAnnotations
 from ollama import Message
 
 import turn_worker
+from engine_harness import finished_text
 import request_routing
 import app
 import mcp_client
 from ai_provider import AISettings
+
+
+def mcp_tool_text(content):
+    content = "\n".join(line for line in content.split("\n") if not line.startswith("Estado del motor: "))
+    header = "Evidencia del ejecutor: "
+    if content.startswith(header):
+        metadata, text = content.removeprefix(header).split("\nDatos de la herramienta:\n", 1)
+        assert json.loads(metadata)["procedencia"] == "MCP"
+        return text
+    if content.startswith(('{"evidencia"', '{"ejecucion"')):
+        row = json.loads(content)
+        row.pop("ejecucion", None)
+        if "evidencia" in row:
+            assert row["evidencia"]["procedencia"] == "MCP"
+            row = row["datos"]
+        return json.dumps(row, ensure_ascii=False)
+    return content
 
 
 def example_stdio():
@@ -67,8 +85,13 @@ def test_reads_link_referenced_in_chat():
         yield session
 
     def summarize(**kwargs):
-        assert kwargs["tools"] == []
+        assert {item.function.name for item in kwargs["tools"]} == {"read_project_link"}
+        if kwargs["messages"][-1]["role"] != "tool":
+            return SimpleNamespace(message=Message(role="assistant", tool_calls=[
+                {"function": {"name": "read_project_link", "arguments": {}}}]))
         evidence = kwargs["messages"][-1]["content"]
+        if "no autorizó" in evidence:
+            return SimpleNamespace(message=Message(role="assistant", content="El usuario no autorizó la lectura."))
         assert (url in evidence or git_page in evidence) and "README: descripción sintética" in evidence
         return SimpleNamespace(message=Message(role="assistant", content="Resumen del README."))
 
@@ -85,7 +108,7 @@ def test_reads_link_referenced_in_chat():
         worker.confirm_external.return_value = False
         assert "no autorizó" in asyncio.run(worker.chat())
         session.call_tool.assert_awaited_once()
-        client.return_value.chat.assert_called_once()
+        assert client.return_value.chat.call_count == 4
         memory = SimpleNamespace(entries=AsyncMock(), call=AsyncMock())
         for messages in ([repository], [repository, {"role": "assistant", "content": "Vi tu enlace."}, followup]):
             session.call_tool.reset_mock()
@@ -135,7 +158,9 @@ def test_cloud_chat_keeps_mcp_out_of_conversation_and_stops_repeated_calls():
         def repeating(**kwargs):
             requests.append(kwargs)
             if not kwargs["tools"]:
-                assert kwargs["messages"][-1]["content"] == "Fuente encontrada"
+                result = kwargs["messages"][-1]["content"]
+                assert '"efecto": "sin confirmación independiente"' in result
+                assert mcp_tool_text(result).startswith("Fuente encontrada\n[SIN_PROGRESO]")
                 return SimpleNamespace(message=Message(role="assistant", content="Aquí está la fuente."))
             alias, = (spec.function.name for spec in kwargs["tools"] if spec.function.name.startswith("mcp_"))
             arguments = {"query": "PySide6", "max": 1} if len(requests) == 1 else {"max": 1, "query": "PySide6"}
@@ -146,8 +171,9 @@ def test_cloud_chat_keeps_mcp_out_of_conversation_and_stops_repeated_calls():
         client.return_value.chat.side_effect = repeating
         research = worker("Busca en internet sobre PySide6.")
         research.confirm_external = AsyncMock(return_value=True)
-        assert asyncio.run(research.chat()) == "Aquí está la fuente."
-        assert len(requests) == 3
+        answer = asyncio.run(research.chat())
+        assert "no aportaron evidencia" in answer and "Aquí está la fuente." in answer
+        assert len(requests) == 5
         research.confirm_external.assert_awaited_once()
         session.call_tool.assert_awaited_once_with("web_search_exa", {"query": "PySide6", "max": 1})
 
@@ -198,7 +224,7 @@ def test_contextual_source_selection_without_opening_memory_first():
                     assert set(names) == {"query_experiences", "elegir_fuente"}
                     return call("elegir_fuente", fuente=route)
                 if kwargs["messages"][-1]["role"] == "tool":
-                    assert kwargs["messages"][-1]["content"] == "Resultado de la fuente elegida"
+                    assert mcp_tool_text(kwargs["messages"][-1]["content"]) == "Resultado de la fuente elegida"
                     return SimpleNamespace(message=Message(role="assistant", content="Respuesta verificada."))
                 alias, = [name for name, desc in names.items() if f" / {expected_tool.name}." in desc]
                 if route == "web":
@@ -283,7 +309,7 @@ def test_switch_from_memory_to_local_project():
                                    "<parameter=depth> 1 </parameter> </function> </tool_call>"}
         else:
             assert latest["tool_call_id"] == payload["messages"][-2]["tool_calls"][0]["id"]
-            assert latest["content"] == "README.md"
+            assert mcp_tool_text(latest["content"]) == "README.md"
             response = {"content": "Encontré README.md."}
         return {"choices": [{"message": response}]}
 
@@ -326,7 +352,8 @@ def test_switch_from_memory_to_local_project():
             return {"choices": [{"message": {"content": content}}]}
 
         request.side_effect = read_several
-        assert asyncio.run(worker.chat()) == "Terminé las seis consultas."
+        summary = asyncio.run(worker.chat())
+        assert "Resumen provisional del modelo" in summary and "Terminé las seis consultas." in summary
         assert session.call_tool.await_count == 6
         fail_summary = True
         session.call_tool.reset_mock()
@@ -352,7 +379,7 @@ def test_context7_results_are_used_to_finish_after_empty_ollama_response():
     doc = ("### QVBoxLayout: usa addWidget() para añadir controles.\n" * 160)[:8000]
     session = SimpleNamespace(
         list_tools=AsyncMock(return_value=ListToolsResult(tools=[
-            Tool(name=name, inputSchema=schema) for name in names
+            Tool(name=name, inputSchema=schema, annotations=ToolAnnotations(readOnlyHint=True)) for name in names
         ])),
         call_tool=AsyncMock(side_effect=[
             CallToolResult(content=[], structuredContent={"libraryId": "/qt/pyside6"}),
@@ -370,45 +397,49 @@ def test_context7_results_are_used_to_finish_after_empty_ollama_response():
     def chat(**kwargs):
         nonlocal rounds
         rounds += 1
-        assert kwargs["options"]["num_ctx"] == (4096 if rounds <= 2 else 8192)
+        assert "num_ctx" not in kwargs["options"]
         transcript = kwargs["messages"]
         if rounds == 4:
             assert kwargs["tools"] == [] and kwargs["think"] is False
             assert len(transcript) == 6, transcript
-            assert transcript[3]["content"] == '{"libraryId": "/qt/pyside6"}'
-            assert transcript[5]["content"] == doc
+            assert json.loads(mcp_tool_text(transcript[3]["content"])) == {"libraryId": "/qt/pyside6"}
+            assert mcp_tool_text(transcript[5]["content"]) == doc
             return SimpleNamespace(message=Message(role="assistant", content="Usa QVBoxLayout.addWidget()."))
         if rounds == 3:
-            assert transcript[-1]["content"] == doc
+            assert mcp_tool_text(transcript[-1]["content"]) == doc
             return SimpleNamespace(done_reason="length",
                                    message=Message(role="assistant", content="", thinking="Revisando los ejemplos."))
         name = names[rounds - 1]
         tool, = [tool for tool in kwargs["tools"] if not callable(tool) and f" / {name}." in tool.function.description]
-        call = Message.ToolCall(function=Message.ToolCall.Function(name=tool.function.name, arguments={"query": "PySide6"}))
+        query = "PySide6"
+        if rounds == 2:
+            assert transcript[-1]["role"] == "tool"
+            query = json.loads(mcp_tool_text(transcript[-1]["content"]))["libraryId"]
+        call = Message.ToolCall(function=Message.ToolCall.Function(name=tool.function.name, arguments={"query": query}))
         return SimpleNamespace(message=Message(role="assistant", tool_calls=[call]))
 
     worker = app.Worker(messages)
-    outputs, errors = [], []
-    worker.finished.connect(outputs.append)
-    worker.error.connect(errors.append)
+    outputs = []
     confirm = AsyncMock(return_value=True)
     with (patch.object(turn_worker, "load_servers", return_value={"context7": {"enabled": True, "read_tools": []}}),
           patch.object(turn_worker, "session_for", connected),
           patch.object(worker, "enabled_skills", return_value={}),
           patch.object(turn_worker, "Client", return_value=SimpleNamespace(chat=chat)),
           patch.object(worker, "confirm_external", confirm)):
-        worker.run()
-    assert not errors, errors
-    assert outputs == ["Usa QVBoxLayout.addWidget()."] and rounds == 4
+        outputs.append(finished_text(worker))
+    assert outputs[0].endswith("Usa QVBoxLayout.addWidget().") and rounds == 4
     assert [call.args[1] for call in confirm.await_args_list] == names
-    assert [call.args[0] for call in session.call_tool.await_args_list] == names
+    assert [call.args for call in session.call_tool.await_args_list] == [
+        ("resolve-library-id", {"query": "PySide6"}),
+        ("query-docs", {"query": "/qt/pyside6"}),
+    ]
 
 
 def test_empty_reply_retries_selection_across_active_servers():
     fixtures = {
         name: SimpleNamespace(
             list_tools=AsyncMock(return_value=ListToolsResult(tools=[
-                Tool(name="search", inputSchema={"type": "object"}),
+                Tool(name="search", inputSchema={"type": "object"}, annotations=ToolAnnotations(readOnlyHint=True)),
             ])),
             call_tool=AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="Fuente web")])),
         )
@@ -426,26 +457,24 @@ def test_empty_reply_retries_selection_across_active_servers():
     def chat(**kwargs):
         nonlocal rounds
         tools = {tool.function.description.split(" / ")[0]: tool.function.name
-                 for tool in kwargs["tools"] if not callable(tool)}
+                 for tool in kwargs["tools"] if not callable(tool) and " / " in tool.function.description}
         assert set(tools) == {"docs", "web"} and tools["docs"] != tools["web"]
         rounds += 1
         if rounds == 1:
-            assert kwargs["options"]["num_ctx"] == 8192
+            assert "num_ctx" not in kwargs["options"]
             return SimpleNamespace(message=Message(role="assistant", content="", thinking="Buscando una herramienta."))
         if rounds == 2:
-            assert kwargs["think"] is False and kwargs["options"]["num_ctx"] == 8192
+            assert kwargs["think"] is False and "num_ctx" not in kwargs["options"]
             call = Message.ToolCall(function=Message.ToolCall.Function(name=tools["web"], arguments={}))
             return SimpleNamespace(message=Message(role="assistant", tool_calls=[call]))
-        assert kwargs["messages"][-1]["content"] == "Fuente web"
+        assert mcp_tool_text(kwargs["messages"][-1]["content"]) == "Fuente web"
         return SimpleNamespace(message=Message(role="assistant", content="Encontré una fuente."))
 
     worker = app.Worker([{"role": "user", "content": "Busca en la web. " + "Referencia previa. " * 400}])
-    outputs, errors, notices = [], [], []
+    outputs, notices = [], []
     activity = []
-    worker.finished.connect(outputs.append)
-    worker.error.connect(errors.append)
-    worker.mcp_notice.connect(notices.append)
-    worker.activity.connect(activity.append)
+    worker.events.notice = notices.append
+    worker.events.activity = activity.append
     confirm = AsyncMock(return_value=True)
     servers = {name: {"enabled": name != "disabled", "read_tools": []}
                for name in ("docs", "offline", "web", "disabled")}
@@ -454,8 +483,8 @@ def test_empty_reply_retries_selection_across_active_servers():
           patch.object(worker, "enabled_skills", return_value={}),
           patch.object(turn_worker, "Client", return_value=SimpleNamespace(chat=chat)),
           patch.object(worker, "confirm_external", confirm)):
-        worker.run()
-    assert not errors and outputs == ["Encontré una fuente."], errors
+        outputs.append(finished_text(worker))
+    assert outputs[0].endswith("Encontré una fuente.")
     confirm.assert_awaited_once_with("web", "search", {})
     fixtures["web"].call_tool.assert_awaited_once_with("search", {})
     fixtures["docs"].call_tool.assert_not_awaited()
@@ -497,24 +526,25 @@ def test_stdio_chat_and_permissions():
                 nonlocal rounds
                 rounds += 1
                 tools = {tool.function.name: tool.function.description for tool in kwargs["tools"]
-                         if not callable(tool)}
+                         if tool.function.name.startswith("mcp_")}
+                if rounds == 2:
+                    assert not tools and not marker.exists()
+                    transcript = kwargs["messages"]
+                    assert "esquema" in transcript[-4]["content"]
+                    assert "bloqueada" in transcript[-3]["content"]
+                    assert "Eco MCP: hola" in transcript[-2]["content"]
+                    assert "no autorizó" in transcript[-1]["content"]
+                    return SimpleNamespace(message=Message(role="assistant", content="Denegada."))
                 assert len(tools) == 2, tools
                 echo, = [alias for alias, desc in tools.items() if " / echo." in desc]
                 mark, = [alias for alias, desc in tools.items() if " / mark." in desc]
                 aliases["mark"] = mark
                 transcript = kwargs["messages"]
                 if rounds == 1:
-                    assert {tool.__name__ for tool in kwargs["tools"] if callable(tool)} == {
-                        "query_experiences",
-                    }
+                    assert turn_worker.EXPERIENCES_TOOL in kwargs["tools"]
                     requests = [(echo, {}), (echo, {"text": str(personal)}),
                                 (echo, {"text": "hola"}), (mark, {"text": "rechazado"})]
-                elif rounds == 2:
-                    assert "esquema" in transcript[-4]["content"]
-                    assert "bloqueada" in transcript[-3]["content"]
-                    assert "Eco MCP: hola" in transcript[-2]["content"]
-                    assert "no autorizó" in transcript[-1]["content"]
-                    assert not marker.exists()
+                elif rounds == 3:
                     requests = [(mark, {"text": "aprobado"})]
                 else:
                     assert "Marca escrita" in transcript[-1]["content"]
@@ -524,16 +554,16 @@ def test_stdio_chat_and_permissions():
                 return SimpleNamespace(message=Message(role="assistant", tool_calls=calls))
 
             worker = app.Worker(messages)
-            outputs, errors = [], []
-            worker.finished.connect(outputs.append)
-            worker.error.connect(errors.append)
+            outputs = []
             confirm = AsyncMock(side_effect=[False, True])
             with (patch.object(turn_worker, "Client", return_value=SimpleNamespace(chat=chat)),
                   patch("stonebot_engine.safety.protected_paths", return_value=[protected]),
                   patch.object(worker, "confirm_external", confirm)):
-                worker.run()
-            assert not errors, errors
-            assert outputs == ["Terminado"]
+                outputs.append(finished_text(worker))
+                assert not marker.exists() and confirm.await_count == 1
+                outputs.append(finished_text(worker))
+            assert "permiso denegado" in outputs[0] and "Eco MCP: hola" in outputs[0]
+            assert "pendiente de comprobación" in outputs[1] and "Terminado" not in outputs[1]
             assert confirm.await_count == 2
             assert personal.read_text(encoding="utf-8") == "datos de prueba"
             assert marker.read_text(encoding="utf-8") == "aprobado"
@@ -543,7 +573,8 @@ def test_stdio_chat_and_permissions():
             mcp_client.save_servers(servers)
 
             def stale_call(**kwargs):
-                exposed = [tool.function.description for tool in kwargs["tools"] if not callable(tool)]
+                exposed = [tool.function.description for tool in kwargs["tools"]
+                           if tool.function.name.startswith("mcp_")]
                 assert len(exposed) == 1 and " / echo." in exposed[0]
                 if len(kwargs["messages"]) == 2:
                     call = Message.ToolCall(function=Message.ToolCall.Function(
@@ -556,9 +587,8 @@ def test_stdio_chat_and_permissions():
 
             with (patch.object(turn_worker, "Client", return_value=SimpleNamespace(chat=stale_call)),
                   patch.object(worker, "confirm_external", confirm)):
-                worker.run()
-            assert not errors, errors
-            assert outputs == ["Terminado", "Excluida"]
+                outputs.append(finished_text(worker))
+            assert "fuera del catálogo vigente" in outputs[-1]
             assert confirm.await_count == 2 and marker.read_text(encoding="utf-8") == "aprobado"
             manage("revoke-read", "example", "echo")
             assert mcp_client.load_servers()["example"]["read_tools"] == []

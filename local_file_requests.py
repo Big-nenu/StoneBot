@@ -1,4 +1,4 @@
-"""Interpreta encargos de exploración sin delegar rutas al modelo."""
+"""Solicitudes y resultados de la exploración local."""
 import re
 import stat
 from dataclasses import dataclass, replace
@@ -32,6 +32,7 @@ class FileRequest:
     query: str = ""
     extension: str = ""
     recursive: bool = False
+    entry_type: str = "all"
 
 
 def request_path(text):
@@ -89,7 +90,8 @@ def parse_request(text, *, project=None, selected=False):
         term = re.sub(r"^(?:(?:los|las|un|una|el|la|todos|todas|archivos?|documentos?|carpetas?|llamad[oa]s?)\b\s*)+",
                       "", term, flags=re.I)
         term = re.sub(r"^(?:con (?:el )?nombre|que (?:se llam(?:e|a)|contenga))\s+", "", term, flags=re.I)
-        return FileRequest("search", path, term.strip(' "`«»“”¿?'), suffix.casefold(), not DIRECT.search(text))
+        return FileRequest("search", path, term.strip(' "`«»“”¿?'), suffix.casefold(),
+                           not DIRECT.search(text), "files")
     if properties:
         return FileRequest("info", path)
     return FileRequest("list", path, recursive=bool(RECURSIVE.search(text) and not DIRECT.search(text)))
@@ -113,37 +115,74 @@ def continued_request(messages, *, project=None):
     return None
 
 
-def file_answer(service, request, check_pause):
+def inspect_path(service, request, check_pause):
     path = local_path(request.path)
     if request.operation == "info":
         with service.target(path) as info:
-            kind = "Carpeta" if stat.S_ISDIR(info.st_mode) else "Archivo"
-            size = f" · {info.st_size:,} bytes" if kind == "Archivo" else ""
+            directory = stat.S_ISDIR(info.st_mode)
         modified = datetime.fromtimestamp(info.st_mtime).strftime("%d/%m/%Y %H:%M")
-        return f"`{path}`\n\n{kind}{size} · Modificado el {modified}."
+        return {"ruta": str(path), "tipo": "carpeta" if directory else "archivo",
+                "tamaño_bytes": None if directory else info.st_size, "modificado": modified}
 
     results = []
+    total = 0
 
     def collect(entry, _info, directory):
-        if request.operation == "search" and (
-            directory or request.query.casefold() not in entry.name.casefold()
-            or (request.extension and entry.suffix.casefold() != "." + request.extension)
+        nonlocal total
+        if ((request.entry_type == "folders" and not directory)
+            or (request.entry_type == "files" and directory)
+            or request.query.casefold() not in entry.name.casefold()
+            or (request.extension and (directory or entry.suffix.casefold() != "." + request.extension))
         ):
             return False
-        relative = str(entry.relative_to(path)).replace("`", "ʼ")
-        results.append(f"- `{relative}`" + (" · carpeta" if directory else ""))
-        return len(results) > RESULT_LIMIT
+        total += 1
+        if request.operation == "count":
+            return False
+        if len(results) < RESULT_LIMIT:
+            relative = str(entry.relative_to(path))
+            item = {"ruta": relative, "ruta_relativa": relative, "tipo": "carpeta" if directory else "archivo"}
+            if not directory:
+                item["tamaño_bytes"] = _info.st_size
+            results.append(item)
+        return False
 
     _, skipped, partial = service.scan(path, request.recursive, check_pause, collect)
-    if results:
-        listing = "\n".join(sorted(results[:RESULT_LIMIT], key=str.casefold))
+    incomplete = bool(partial or skipped)
+    truncated = request.operation != "count" and len(results) < total
+    evidence = {"ruta": str(path), "operacion": request.operation,
+                "filtro_nombre": request.query or None, "filtro_extension": request.extension or None,
+                "tipo_entrada": request.entry_type, "total": None if incomplete else total,
+                "coincidencias_observadas": total, "recursivo": request.recursive,
+                "cobertura": "parcial" if incomplete else "completa", "parcial": incomplete or truncated,
+                "truncado": truncated, "cursor_siguiente": None, "límite_alcanzado": partial, "omitidas": skipped}
+    if request.operation != "count":
+        evidence["base_rutas_relativas"] = str(path)
+        evidence["entradas"] = sorted(results, key=lambda item: item["ruta"].casefold())
+    return evidence
+
+
+def file_answer(service, request, check_pause):
+    evidence = inspect_path(service, request, check_pause)
+    path = evidence["ruta"]
+    if request.operation == "info":
+        size = f" · {evidence['tamaño_bytes']:,} bytes" if evidence["tipo"] == "archivo" else ""
+        return f"`{path}`\n\n{evidence['tipo'].capitalize()}{size} · Modificado el {evidence['modificado']}."
+    listing = []
+    for entry in evidence["entradas"]:
+        relative = entry["ruta"].replace("`", "ʼ")
+        listing.append(f"- `{relative}`" + (" · carpeta" if entry["tipo"] == "carpeta" else ""))
+    if listing:
+        details = "\n".join(listing)
     else:
-        listing = "No encontré coincidencias." if request.operation == "search" else "No hay elementos para mostrar."
-    summary = f"{OPERATIONS[request.operation]} en `{path}`\n\n{listing}"
-    if partial or skipped:
+        details = ("No observé coincidencias en la parte revisada." if evidence["parcial"] else
+                   "No encontré coincidencias." if request.operation == "search" else "No hay elementos para mostrar.")
+    summary = f"{OPERATIONS[request.operation]} en `{path}`\n\n{details}"
+    if evidence["parcial"]:
         summary += "\n\n**Revisión parcial.**"
-        if partial:
-            summary += " Se alcanzó un límite de recorrido o resultados."
-        if skipped:
-            summary += f" Se omitieron {skipped} entradas excluidas, inaccesibles o redirigidas."
+        if evidence["límite_alcanzado"]:
+            summary += " Se alcanzó un límite de recorrido."
+        if evidence["truncado"]:
+            summary += f" Se muestran {len(listing)} de {evidence['coincidencias_observadas']} coincidencias observadas."
+        if evidence["omitidas"]:
+            summary += f" Se omitieron {evidence['omitidas']} entradas excluidas, inaccesibles o redirigidas."
     return summary

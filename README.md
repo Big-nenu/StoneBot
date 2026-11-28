@@ -22,6 +22,10 @@ StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con
 
 ## Hoja de ruta
 
+La [hoja de ruta de mejora arquitectónica](docs/03-hoja-de-ruta-arquitectura.md) recoge las seis fases del agente, su estado y los criterios de aceptación.
+
+El [plan de StoneBot CLI](docs/05-plan-stonebot-cli.md) documenta el diseño, el alcance y la verificación de la terminal de Windows.
+
 Las primeras etapas documentan el prototipo original. La configuración vigente está en **Memoria personal en StoneWave**.
 
 | Etapa | Objetivo | Entregable comprobable | Estado |
@@ -148,13 +152,44 @@ En **Configuración → Extensiones… → MCP**, selecciona **StoneWave** para 
 - «¿Qué notas creó o actualizó el último sueño en Obsidian?» muestra qué archivos cambió esa ejecución. Los sueños anteriores al registro detallado solo muestran su fecha.
 - «Dime las últimas 3 notas de Obsidian» consulta las notas recientes de la carpeta configurada y muestra su texto en el chat. Una pregunta de seguimiento como «¿Y qué escribiste ahí?» puede usar el modelo para identificar qué consulta hacer. SB obtiene el resultado por la conexión integrada de SW.
 
-El asistente usa únicamente SW para sus recuerdos personales. Si SW no está disponible, un guardado explícito informa el error. El historial, los proyectos, la identidad de SB y los resultados operativos de encargos conservan su almacenamiento de aplicación.
+Con Ollama local, el agente puede consultar las notas y la actividad de StoneWave y seguir leyendo para responder a un encargo compuesto. Con OpenRouter y el envío de memoria desactivado, StoneBot muestra la actividad directamente en el equipo. El asistente usa únicamente SW para sus recuerdos personales. El historial, los proyectos, la identidad de SB y los resultados operativos conservan su almacenamiento de aplicación.
 
 La base experimental `%USERPROFILE%\.stonebot\memoria.db` y su CLI se conservan para revisión posterior. El motor local mantiene las validaciones que impiden abrir directamente la base de SW.
 
 ## Ejecutar y probar
 
 Con Python 3.14, instala `PySide6`, `ollama`, `mcp`, `requests`, `numpy`, `PyYAML`, `markdown-it-py` y `Pygments`. Inicia Ollama local con `nemotron-3.5-bolt:e4b` y el modelo de embeddings que usa tu instalación de SW. Desde el repositorio de SB, inicia `python -B app.py`.
+
+### Chat desde la terminal
+
+Desde la raíz del repositorio, inicia Ollama y ejecuta:
+
+```powershell
+python -B stonebot_cli.py --model nemotron-3.5-bolt:e4b
+python -B stonebot_cli.py --chat 1 --verbose
+```
+
+Usa un identificador de modelo instalado en Ollama. `--model` selecciona el modelo durante esa invocación. La selección dura hasta salir y el diario vincula cada ejecución al modelo con el que empezó. `--verbose` emite JSON por línea a stderr con rondas, herramientas ofrecidas, llamadas propuestas, estructura de argumentos y resultados, y motivos de cierre. El texto libre de las herramientas, rutas y credenciales quedan ocultos en la traza. Para un diagnóstico interactivo, puedes redirigir stderr a un archivo, teniendo en cuenta que los avisos y las solicitudes de permiso usan ese mismo canal.
+
+La traza también registra la selección y el descubrimiento de servidores MCP, las exclusiones de herramientas y la decisión de permiso vinculada a la petición. Para Ollama distingue el contexto máximo, configurado, solicitado y observado, además de los tokens de entrada y salida cuando el proveedor los informa. El evaluador de la CLI usa perfiles sintéticos y califica hechos comprobables a partir de JSONL. [Instrumentación y evaluación](docs/08-instrumentacion-evaluacion-agentica.md)
+
+StoneBot usa la ventana de contexto que gestiona Ollama. Para cambiarla, configura el servidor o el modelo en Ollama. La traza distingue el máximo anunciado por el modelo, su `num_ctx` configurado y la ventana y VRAM que Ollama informa para el modelo cargado, cuando esos datos están disponibles. La observación del servidor puede reflejar otras peticiones concurrentes. [Ventana de contexto en Ollama](https://docs.ollama.com/context-length)
+
+La CLI usa `%USERPROFILE%\.stonebot-cli` por defecto. Para elegir otra carpeta, asigna una ruta absoluta local a `STONEBOT_HOME` en PowerShell antes de iniciar. Cada perfil tiene su propio historial, ajustes y bloqueo. Usa `/ayuda` para ver los comandos, `/chats` para consultar los ID y `/abrir ID` para cambiar de conversación. `/tarea`, `/reanudar` y `/cancelar` operan sobre el chat activo. Ctrl+C detiene un turno o pausa su tarea. `/salir` cierra la sesión.
+
+Esta versión admite texto con Ollama local. Para probar un servidor MCP, provisiona `mcp_servers.json` en el perfil CLI con el formato validado por `mcp_client.py`. Para HTTP con autenticación, usa la referencia `token_env` a una variable `STONEBOT_MCP_…` de la sesión, según el formato existente. La terminal pide confirmación para las operaciones que la requieren y concede permiso para una sola llamada. [Plan y alcance de StoneBot CLI](docs/05-plan-stonebot-cli.md)
+
+Para habilitar el descubrimiento MCP del paso 5.3A, ejecuta `$env:STONEBOT_DISCOVER_MCP = '1'` antes de iniciar `python -B app.py` o `python -B stonebot_cli.py`. El chat ordinario con Ollama local verificado ofrece un catálogo inicial de fuentes habilitadas y puede buscar otras herramientas con `descubrir_mcp`. Se siguen aplicando los permisos por operación y los límites de fuentes privadas. El valor `0` conserva el enrutamiento anterior para comparar resultados. [Diseño y evaluación A/B](docs/09-visibilidad-mcp.md)
+
+El núcleo registra cada propuesta de herramienta del modelo con su estado, código y motivo. Un resultado verificado de la misma operación puede resolver un fallo anterior. Si quedan resultados parciales o efectos sin confirmar, la respuesta conserva los datos disponibles con sus límites. Las lecturas MCP independientes pueden continuar tras una denegación si fueron solicitadas explícitamente, respetan el alcance autorizado y conservan su propio permiso. El supervisor informa por separado si confirmó el inicio y cómo terminó el proceso. Si falta una página solicitada y existe un cursor compatible, el motor puede dedicar una sola ronda de trabajo a continuar esa consulta dentro del presupuesto y los permisos vigentes. El informe distingue una continuación observada de la cobertura del conjunto. Las consultas de procesos reanudados contrastan el inicio del diario con una observación actual del supervisor. Los documentos con directivas aisladas se presentan mediante los datos de la lectura, y una respuesta MCP vacía solo acredita los argumentos consultados. [Correcciones y validación focalizada](docs/20-correcciones-validacion-5.8.md) La traza de la CLI correlaciona propuestas, estados y recuperaciones por número. [Registro y compuerta de 5.7](docs/16-registro-y-compuerta-5.7.md)
+
+El protocolo de 5.8 incluye un lanzador de PowerShell para comparar revisiones con Nemotron y Qwen, además de una vista previa que muestra qué casos ejecutará cada bloque. [Preparación de la evaluación](docs/14-decision-5.3B-y-preparacion-5.8.md)
+
+5.8 quedó cerrado sobre `1edf03c`. La evaluación independiente acreditó la meta por modelo. Las regresiones posteriores verificaron el motivo de los bloqueos de alcance y las rutas relativas en búsqueda y ranking. [Dictamen de cierre](docs/27-cierre-paso-5.8.md)
+
+El núcleo valida cada llamada contra el catálogo de la ronda y el esquema de la herramienta antes de solicitar permisos. Las lecturas MCP verificadas admiten un reintento acotado ante fallos transitorios. `--verbose` registra el motivo del reintento y distingue validación, denegación, reutilización e incertidumbre. [Validación y recuperación](docs/10-validacion-recuperacion.md)
+
+Desktop y CLI usan el mismo presupuesto por turno. Puedes configurar peticiones, tiempo activo y llamadas mediante `STONEBOT_TURN_CHAT_*` y `STONEBOT_TURN_TASK_*`. El tiempo de autorización se registra aparte y `--verbose` muestra los contadores, el motivo de cierre y el estado de la evidencia. [Presupuesto y cierre](docs/11-presupuesto-cierre.md)
 
 ### Modelo y proveedor
 
@@ -227,7 +262,7 @@ Cuando se solicita confirmación, **Permitir una vez** autoriza esa llamada y **
 
 ### Abrir enlaces y revisar archivos locales
 
-Para revisar un repositorio en GitHub, comparte su enlace y pide «Abre el repositorio y dime qué funciones mejorarías». También puedes decir «Que entres al repositorio» después de compartir el enlace en el mismo chat. Esta consulta necesita una herramienta web habilitada en **Configuración → Extensiones… → MCP**.
+Para revisar un repositorio en GitHub, comparte su enlace y pide «Abre el repositorio y dime qué funciones mejorarías». También puedes decir «Que entres al repositorio» después de compartir el enlace en el mismo chat. Esta consulta necesita una herramienta web habilitada en **Configuración → Extensiones… → MCP**. Con el lector Exa, el modelo elige cuándo leer la URL fijada por el turno y recibe el resultado para continuar la comparación.
 
 Si quieres usar Desktop Commander para leer contenido, pídelo explícitamente. Por ejemplo, «Usa Desktop Commander para leer el README de `C:\Proyectos\MiProyecto`». Se aplican sus permisos MCP y, si usas OpenRouter, el proveedor recibe los resultados de esas lecturas.
 
@@ -235,9 +270,24 @@ Si quieres usar Desktop Commander para leer contenido, pídelo explícitamente. 
 
 Desde el chat puedes listar carpetas, buscar archivos por nombre o extensión, consultar propiedades y clasificar archivos por tamaño. Prueba «Lista Descargas», «Busca archivos PDF en Documentos», «Busca contrato en `D:\Trabajo`» o «Dime las propiedades de `D:\Trabajo\contrato.pdf`». En un chat de proyecto, «busca contrato en este proyecto» usa la carpeta vinculada. Los resultados de la exploración nativa se preparan en el equipo, incluso cuando el chat usa OpenRouter.
 
+Con un modelo ejecutado en Ollama local, el agente elige si necesita listar, buscar, contar o consultar propiedades. Recibe datos de la exploración y los usa para responder o decidir otra consulta. Por ejemplo, puede encontrar un PDF y después consultar su tamaño. Los recuentos sin filtro usan el permiso **Listar carpetas** y la herramienta indica si omitió entradas o alcanzó el límite de recorrido.
+
+El agente puede explorar la raíz del perfil de Windows para localizar carpetas por nombre. Una solicitud como «Encuentra Projects en mi carpeta de usuario y dime cuántas carpetas tiene» puede encadenar la búsqueda con el recuento en la ruta encontrada. Con Ollama local, el chat normal también puede clasificar archivos por tamaño y buscar copias en otra carpeta. La búsqueda recorre las subcarpetas de la raíz autorizada por defecto. Puedes pedir que se limite al nivel directo. El resultado distingue el total confirmado de las coincidencias observadas y avisa si la lista se recortó. Se aplican los permisos y las exclusiones de **Archivos locales**.
+
 En **Configuración → Archivos locales**, elige **Permitir**, **Preguntar** o **Denegar** para cada operación. Puedes usar cualquier carpeta de una unidad local accesible para tu cuenta. Agrega **Carpetas excluidas** para bloquearlas junto con sus subcarpetas. StoneBot también protege las rutas de memoria y credenciales conocidas. La configuración se guarda en `%USERPROFILE%\.stonebot\local_files.ini`.
 
-El recorrido respeta la carpeta solicitada y avisa si hay entradas omitidas o se alcanzan los límites. Para leer el contenido desde el chat puedes adjuntar el documento. Las integraciones MCP conservan sus propios permisos.
+El recorrido respeta la carpeta solicitada y avisa si hay entradas omitidas o se alcanzan los límites. Puedes adjuntar un documento para consultar su contenido. Las integraciones MCP conservan sus propios permisos.
+
+### Leer y contrastar información en un proyecto
+
+Vincula una carpeta a un proyecto y usa un modelo ejecutado en Ollama local. En un chat de ese proyecto, prueba «Lee el README del proyecto y dime si contradice alguna decisión que recuerdes». StoneBot puede leer archivos Markdown y de texto UTF-8 dentro de esa carpeta, y consultar StoneWave en el mismo turno. **Leer contenido de archivos del proyecto** pide autorización por defecto. También se aplican las exclusiones de **Archivos locales**. Las lecturas paginadas indican el desplazamiento siguiente cuando está disponible. StoneBot acredita el archivo completo cuando reúne páginas contiguas de la misma revisión desde el inicio.
+
+Para incluir una página web, proporciona el enlace en el chat de proyecto y habilita un servidor MCP que ofrezca `web_fetch_exa`. En el turno combinado, esa llamada recibe únicamente la URL indicada y conserva su permiso MCP. Los resultados derivados del lector de archivos o de StoneWave en este flujo se ocultan al enviar el historial a un proveedor en la nube.
+
+```powershell
+python -B tests/test_project_reads.py
+python -B tests/test_project_reads.py --live qwen3.5:4b
+```
 
 Con el ejemplo activado, pide en el chat «Usa echo del servidor ejemplo con el texto hola». Las pruebas usan configuraciones temporales.
 
@@ -282,24 +332,37 @@ En un mensaje del usuario, **Editar → Regenerar** vuelve a usar el historial a
 
 ### Tareas reanudables
 
+El chat normal guarda el objetivo y los pasos que ejecuta el agente en la base local del historial. Si se interrumpe después de usar una herramienta, abre el mismo chat y escribe «continúa». Con el mismo proyecto, proveedor, modelo y ajustes de memoria, el agente puede retomar el encargo. Para un ranking o una exploración de archivos vuelve a comprobar la lectura inicial con los permisos actuales y usa el resultado actualizado en los pasos siguientes. Las acciones con posibles cambios quedan registradas antes de ejecutarse. Una interrupción sin respuesta deja su resultado sin confirmar.
+
+Cuando una herramienta del chat modifica datos, el registro distingue la intención, el envío tras la autorización y el resultado. Si se pierde la conexión al guardar Markdown o al escribir un archivo de texto completo con Desktop Commander, StoneBot comprueba el contenido del destino autorizado. Puede repetir esa comprobación al reabrir el chat. Para los cambios en StoneWave reconoce las confirmaciones de cada operación. Para otras herramientas MCP registra si el servidor reconoció la ejecución. Si la conexión se interrumpe después del envío y falta una comprobación independiente, el chat muestra la acción pendiente y conserva el registro para evitar repetirla al continuar.
+
+En Windows 11, el chat ordinario con historial y Ollama local puede iniciar y supervisar programas. Instala `pywin32` en el entorno de StoneBot con `python -m pip install pywin32`. Pide, por ejemplo, ejecutar las pruebas de un proyecto indicando su carpeta y la ruta de su Python. Revisa el ejecutable, sus argumentos y el directorio antes de autorizar. El programa se ejecuta con los permisos de tu cuenta. Para una orden interna de PowerShell, el ejecutable y los argumentos de PowerShell deben figurar en la autorización.
+
+Si el comando termina durante la espera breve, el agente recibe directamente su salida, estado y código. Si sigue activo, StoneBot conserva su ID. Puedes pedir «consulta la salida» o «cancela esa ejecución» en el mismo chat. Tras reabrirlo con el mismo ámbito, la consulta continúa desde el último cursor entregado. También puedes pedir una relectura desde el principio. El supervisor guarda hasta cuatro millones de caracteres de salida combinada. El programa debe vaciar sus búferes para que la salida se vea mientras se ejecuta. Detener un turno interrumpe la espera. La cancelación del programa requiere autorización y el supervisor espera a que finalice su árbol de procesos. [Interfaz de procesos de Windows y evaluación](docs/12-interfaz-procesos.md)
+
+Cuando el texto del turno supera un presupuesto estimado de 48 000 caracteres, StoneBot resume por lotes los mensajes anteriores y conserva los intercambios recientes y la petición actual. El agente puede buscar un fragmento literal o pedir por referencia el texto que se abrevió. Al reabrir el chat reutiliza el resumen si coinciden el contenido de origen y el ámbito del modelo. Los mensajes originales siguen en el historial. Editar y regenerar una conversación invalida el resumen guardado.
+
 En un chat sin adjuntos, pide un encargo de lectura con varios pasos en lenguaje natural. StoneBot puede abrir una tarea y guardarla antes de empezar a leer. Usa `/tarea` seguido del objetivo para abrirla explícitamente. Los permisos MCP se aplican a cada lectura nueva.
 
 - StoneBot divide el objetivo en un plan, lo guarda y ejecuta sus pasos en el mismo turno. Puedes verlo en **Actividad**. Para ejecutar sin confirmaciones por lectura, usa **Permitir siempre** en las herramientas de lectura que quieras autorizar. StoneBot pregunta si le falta un dato indispensable que no puede obtener.
 - Si la revisión final detecta evidencia faltante y queda presupuesto, StoneBot hace hasta dos intentos de resolverla en el mismo turno antes de entregar el resultado o explicar qué falta.
-- Al planificar una tarea, StoneBot consulta recuerdos pertinentes de su memoria y resultados del mismo encargo. También recupera métodos y resultados generales de revisiones de proyectos parecidas. Cada revisión comprueba por separado los archivos y el estado del proyecto actual. StoneBot conserva las aclaraciones, las lecturas y lo que falta al pausar. Si quieres conservar la respuesta de una tarea completada, di «Guarda el resumen» en el mismo chat.
-- Para clasificar una carpeta por tamaño en un chat sin adjuntos, escribe «Revisa Descargas y dime cuáles son los cinco archivos más pesados». StoneBot guarda el encargo, usa la carpeta Descargas configurada en Windows y calcula la clasificación con tamaños reales. Puedes volver al mismo chat y responder «incluye las subcarpetas» o «sin subcarpetas». También puedes indicar otra carpeta con una ruta absoluta entre comillas o enviarla como respuesta. StoneBot devuelve los recuentos y avisa si omitió rutas inaccesibles o redirigidas.
+- Al planificar una tarea, StoneBot recupera correcciones y resultados de encargos anteriores. En las tareas de proyecto con Ollama local, el modelo decide cuándo consultar StoneWave durante la ejecución. StoneBot conserva las aclaraciones, las lecturas y lo que falta al pausar. Si quieres conservar la respuesta de una tarea completada, di «Guarda el resumen» en el mismo chat.
+- En un chat de proyecto con carpeta vinculada, prueba `/tarea Revisa el README y contrasta sus decisiones con StoneWave`. Tras pausar o cerrar StoneBot, vuelve al mismo chat y usa `/reanudar`. Si el archivo sigue vigente, se recupera su lectura guardada. Si cambió, StoneBot descarta esa evidencia y vuelve a pedir el permiso de lectura que corresponda. Para reanudar estas lecturas usa un modelo de Ollama local.
+- Para guardar una clasificación como tarea, escribe «/tarea Revisa Descargas, encuentra el archivo más pesado y comprueba sus propiedades». Las tareas nuevas con Ollama local pueden combinar el ranking con otras lecturas y vuelven a consultar el inventario al reanudarse. Los inventarios antiguos y las clasificaciones nativas con OpenRouter conservan su recorrido local. El resultado indica las omisiones y el alcance.
 - StoneBot guarda el resultado de estas clasificaciones en su base de experiencias. **Actividad** muestra las experiencias recuperadas. El recorrido nativo aplica el permiso **Clasificar por tamaño** y las exclusiones de **Archivos locales**. Si la solicitud menciona Desktop Commander de forma explícita, se aplican las autorizaciones de ese servidor. La experiencia guarda una huella del alcance y el número de entradas omitidas cuando se conoce.
 - Si la tarea espera un dato, reabre el mismo chat y responde con el dato, por ejemplo la ruta absoluta. La tarea recupera su objetivo y los resultados guardados.
 - **Actividad** muestra el estado y los pasos registrados. **Pausar** deja terminar la operación actual y detiene el siguiente paso. Usa `/reanudar` para retomar una tarea pausada o interrumpida, o `/cancelar` para cerrarla. Tras un cierre inesperado, un paso sin resultado queda marcado como incierto.
 - Junto a **Actividad**, usa **Guardar corrección…** después de recibir el resultado de una tarea. Anota qué salió mal, qué prefieres y cómo corregirlo. StoneBot consulta la corrección al preparar otro encargo con el mismo objetivo o una revisión parecida dentro del mismo proyecto.
 - En una clasificación por tamaño, también puedes decir «Ese conteo incluía carpetas ocultas» para abrir el formulario con una propuesta. Si confirmas **Omitir los ocultos**, las próximas clasificaciones locales de esa carpeta en el mismo proyecto los dejarán fuera. Puedes pedir «incluye carpetas ocultas» para una consulta concreta. **Actividad** muestra cuando se aplicó la corrección guardada.
-- El historial local conserva el objetivo, el estado y los resultados acotados de las lecturas de la tarea más reciente de cada chat. Se reutiliza una lectura idéntica durante la tarea. Para volver a consultar datos que hayan cambiado, inicia otra. Los mensajes anteriores siguen en la conversación. Usa conversaciones sin tarea para editar y regenerar.
+- El historial local conserva el objetivo, el estado y los resultados acotados de las lecturas de la tarea más reciente de cada chat. Las lecturas de archivos del proyecto se revalidan al reanudar. Para actualizar una lectura MCP externa previa, inicia otra tarea. Los mensajes anteriores siguen en la conversación. Usa conversaciones sin tarea para editar y regenerar.
 
 **Qué significa Completada.** StoneBot revisa si las lecturas respaldan el objetivo y las aclaraciones. Un recorte, páginas pendientes, una lectura sin resultado o un presupuesto agotado pueden dejar el encargo pendiente. `/reanudar` conserva las lecturas y abre otro turno. Si la evidencia acumulada cubre el objetivo, la tarea puede completarse. Para una clasificación grande, usa una fuente que pueda demostrar que calculó sobre todo el conjunto, o comprueba lotes con alcance explícito.
 
-Esta etapa admite herramientas MCP de solo lectura y se inicia desde el chat. Adjuntos, Skills, acciones de escritura y ejecución desatendida quedan pendientes en el modo de tareas. Las tareas se guardan en `conversations.sqlite3`, separadas de la memoria de StoneBot y StoneWave.
+Las tareas admiten herramientas MCP de solo lectura y, en los proyectos locales, archivos Markdown o de texto y consultas a StoneWave. Adjuntos, Skills, acciones de escritura y ejecución desatendida quedan pendientes en el modo de tareas. Las tareas se guardan en `conversations.sqlite3`, separadas de la memoria de StoneBot y StoneWave.
 
 `python -B tests/test_tasks.py` comprueba el reinicio, la pausa y la cancelación con un MCP STDIO de prueba. Con Ollama activo, `python -B tests/test_tasks.py --desktop RUTA_NODE RUTA_DIST_INDEX_JS` usa el Desktop Commander ya instalado. La prueba crea seis archivos en una carpeta temporal y verifica los cinco resultados y sus tamaños.
+
+`python -B tests/test_project_tasks.py` comprueba la reapertura, la reutilización de lecturas vigentes y la relectura de un archivo modificado con SQLite temporal. Añade `--live qwen3.5:4b` para ejecutar también la reanudación con Ollama y recuerdos simulados.
 
 ### Adjuntos del chat
 
@@ -325,7 +388,7 @@ Al elegir una consulta de **Memoria** desde una conversación con adjuntos ya en
 
 Abre **+ → Skills** para ver las Skills y marcar las que quieres habilitar. **Agregar desde carpeta** importa el `SKILL.md` a `%USERPROFILE%\.stonebot\skills\<nombre>\SKILL.md`. La carpeta de origen debe llamarse igual que el campo `name`. El archivo lleva `name` y `description` en el encabezado YAML, seguidos por las instrucciones en Markdown. Las Skills importadas quedan desactivadas hasta que las marques. [Formato Agent Skills](https://agentskills.io/specification)
 
-Ollama recibe solo los nombres y descripciones de las Skills habilitadas. Cuando Nemotron elige una, StoneBot lee su cuerpo para ese turno y muestra **Skill cargada** en **Actividad**. Esta versión importa únicamente `SKILL.md`. Las carpetas auxiliares y los scripts quedan fuera del flujo, y la respuesta guiada por la Skill se genera sin herramientas MCP ni de memoria.
+El modelo recibe los nombres y descripciones de las Skills habilitadas. Cuando elige una, StoneBot devuelve el contenido de `SKILL.md` al ciclo del turno y muestra **Skill cargada** en **Actividad**. El modelo puede seguir usando las lecturas disponibles. Los permisos de archivos y MCP se comprueban al ejecutar cada operación. Los adjuntos también pueden combinarse con lecturas locales autorizadas. Por ejemplo, un adjunto puede identificar el documento que hay que leer y contrastar con StoneWave. El contenido del adjunto y de la Skill no concede permisos de escritura.
 
 Para probarlo, habilita **faro-de-prueba** y escribe «Genera una ficha Faro SB sobre astronomía». La primera línea debe incluir `FARO SB · LINTERNA-742`. Una pregunta general, como «¿Cuánto es 7 por 8?», no debería mostrar la carga. La prueba automatizada con Nemotron local se ejecuta con `python -B tests/test_skills.py --live`.
 
@@ -359,6 +422,7 @@ StoneBot/
 ├── README-Hermes.md
 ├── app.py                # arranque y ventana principal
 ├── turn_worker.py        # ejecución del turno de chat
+├── tool_loop.py          # rondas del modelo y resultados de herramientas
 ├── request_routing.py    # elección de fuente para el turno
 ├── attachment_actions.py # guardado solicitado desde el chat
 ├── stonewave_memory.py   # cliente MCP de la memoria personal
@@ -373,6 +437,8 @@ StoneBot/
     └── 01-primer-experimento-que-ve.md
 ```
 
+Después de una llamada, el catálogo del agente conserva las operaciones compatibles con los datos que recibió. Un proceso que devuelve un error puede dar paso a un comando corregido en el mismo turno. Cada lanzamiento vuelve a mostrar el ejecutable, los argumentos y la carpeta para su autorización. Las lecturas privadas conservan las consultas locales permitidas y bloquean nuevos lanzamientos y destinos externos. Las Skills conservan su límite de lectura. El diario guarda las restricciones para la reanudación del encargo.
+
 ### Dónde buscar cuando quieras cambiar algo
 
 | Si quieres cambiar… | Empieza aquí |
@@ -382,11 +448,22 @@ StoneBot/
 | La lista de conversaciones o cómo se guardan | [`history_ui.py`](history_ui.py) para la lista y [`history.py`](history.py) para el almacenamiento. |
 | Cuándo SB interpreta que quieres abrir un enlace, leer una carpeta o usar herramientas externas | [`request_routing.py`](request_routing.py) |
 | Permisos, exclusiones y recorrido nativo de archivos | [`local_files.py`](local_files.py) y [`local_file_requests.py`](local_file_requests.py). El diálogo está en [`local_files_ui.py`](local_files_ui.py). |
-| Cómo SB procesa un mensaje, ejecuta herramientas o termina un turno | [`turn_worker.py`](turn_worker.py) |
+| Cómo StoneBot abre una conversación y ejecuta un turno desde la terminal | [`stonebot_cli.py`](stonebot_cli.py) y [`cli_turn_runner.py`](cli_turn_runner.py) |
+| Cómo se prepara un turno y se guarda, regenera o restaura una respuesta | [`chat_session.py`](chat_session.py) mantiene la conversación y coordina el historial. |
+| Cómo se prepara y abrevia el contexto que recibe el modelo | [`operational_context.py`](operational_context.py) y [`chat_execution.py`](chat_execution.py) |
+| Cómo SB ejecuta el turno y solicita permisos | [`turn_worker.py`](turn_worker.py) ejecuta el motor. [`tool_loop.py`](tool_loop.py) valida el catálogo y usa [`tool_validation.py`](tool_validation.py) para los argumentos. [`turn_events.py`](turn_events.py) define sus eventos y su resultado. |
+| Cómo la ventana recibe los eventos y confirma permisos | [`qt_turn_runner.py`](qt_turn_runner.py) conecta el motor con Qt. |
+| Cómo comprobar el turno de chat sin abrir la ventana | [`tests/test_engine_headless.py`](tests/test_engine_headless.py), con el modelo simulado de [`tests/engine_harness.py`](tests/engine_harness.py) |
+| Cómo SB registra los ejecutores, comprueba las herramientas ofrecidas en cada ronda y devuelve los resultados al modelo | [`tool_loop.py`](tool_loop.py), clases `TurnTools` y `ToolLoop` |
+| Cómo se retoma un encargo interrumpido o se abrevia un chat largo | [`chat_execution.py`](chat_execution.py) y el almacenamiento en [`history.py`](history.py) |
+| Cómo el chat inicia, consulta o cancela programas en Windows | [`process_tools.py`](process_tools.py) conecta las herramientas con el diario. [`managed_process.py`](managed_process.py) supervisa el árbol, la salida y el estado final. |
+| Qué herramientas de exploración y lectura recibe el agente | [`read_tools.py`](read_tools.py). [`turn_evidence.py`](turn_evidence.py) recoge las observaciones del ejecutor y las aplica al cierre. |
 | Cómo se reciben adjuntos o se pide guardar su contenido | [`attachments.py`](attachments.py) para la lectura y [`attachment_actions.py`](attachment_actions.py) para el guardado. |
 | Ollama, OpenRouter o el selector de modelos | [`ai_provider.py`](ai_provider.py) para la conexión y [`ai_settings_ui.py`](ai_settings_ui.py) para el selector. |
 | Qué muestra SB sobre los sueños y las notas de SW | [`stonewave_activity.py`](stonewave_activity.py). La conexión MCP está en [`stonewave_memory.py`](stonewave_memory.py) y los ajustes en [`stonewave_settings_ui.py`](stonewave_settings_ui.py). |
 | Servidores MCP, permisos o skills | [`mcp_client.py`](mcp_client.py) para servidores, [`mcp_permissions.py`](mcp_permissions.py) para permisos y [`local_skills.py`](local_skills.py) para skills. |
+| Recuperación de procesos históricos, consultas vacías y continuaciones MCP | [Diseño y validación del núcleo compartido](docs/21-recuperacion-determinista-5.8.md). |
+| Rutas relativas y motivo de un bloqueo de archivos locales | [Contratos y validación focal](docs/24-fundamentacion-rutas-y-bloqueos-5.8.md). |
 | Pausar, reanudar o registrar el avance de un encargo | [`tasks.py`](tasks.py) para su estado y [`turn_worker.py`](turn_worker.py) para su ejecución. |
 
 ## Prototipo anterior con memoria local (15 de noviembre de 2026)

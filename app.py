@@ -20,6 +20,8 @@ from appearance import (
 from attachments import FILE_FILTER, attachment_path, has_chat_attachments
 from chat_markdown import CopyButton, MarkdownText
 from chat_preferences import automatic_memory_enabled, load_instructions, save_automatic_memory, save_instructions
+from chat_session import ChatSession
+from conversation_lock import acquire_conversation_lock
 from chat_titles import generate_title
 from chat_ui import (
     ActivityPanel, AttachmentCard, AttachmentTray, ChatBottomFade, ChatText, ChatTranscript, Composer, ComposerPanel,
@@ -29,7 +31,7 @@ from diagnostics import record
 from diagnostics_ui import DiagnosticsDialog
 from extension_ui import Toggle
 from experiences import save_task_correction, task_correction
-from folder_inventory import HIDDEN_MISTAKE, inventory_followup, is_ranking_request, ranking_count, uses_mcp
+from folder_inventory import HIDDEN_MISTAKE
 from greetings import choose_greeting, format_greeting, greeting_settings
 from history import History
 from history_ui import SEARCH_SHORTCUT, HistoryPanel, SidebarPreview, SidebarRail, load_sidebar_pinned, save_sidebar_pinned, sidebar_icon
@@ -46,14 +48,16 @@ from stonewave_memory import StoneWaveMemory
 from tasks import LABELS as TASK_LABELS, new_task, step_caption, upgrade_task
 from tasks_ui import TaskCorrectionDialog
 from win_caption import apply_native_caption
-from PySide6.QtCore import QEasingCurve, QEvent, QIODevice, QSettings, QVariantAnimation, QSaveFile, QLockFile, QSignalBlocker, QSize, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QEasingCurve, QEvent, QIODevice, QSettings, QVariantAnimation, QSaveFile, QSignalBlocker, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QActionGroup, QColor, QIcon, QKeySequence, QShortcut, QTextCursor, QTextDocument, QPdfWriter
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu,
     QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon,
     QVBoxLayout, QWidget, QWidgetAction,
 )
-from turn_worker import COMMANDS, SYSTEM, TASK_COMMANDS, Worker
+from turn_events import TurnOutcome
+from qt_turn_runner import QtTurnRunner
+from turn_worker import COMMANDS, SYSTEM, Worker
 
 
 MODEL = DEFAULT_MODEL
@@ -73,8 +77,26 @@ CHAT_WIDTH = 820
 
 
 
+def session_property(name):
+    return property(lambda window: getattr(window.session, name),
+                    lambda window, value: setattr(window.session, name, value))
+
+
 class StoneBot(QMainWindow):
     title_ready = Signal(int, object, str)
+
+    messages = session_property("messages")
+    chat_id = session_property("chat_id")
+    project = session_property("project")
+    history = session_property("history")
+    history_write_ok = session_property("history_write_ok")
+    pending_edit = session_property("pending_edit")
+    task = session_property("task")
+    ai = session_property("ai")
+    memory = session_property("memory")
+    pool = session_property("pool")
+    stopping_turn = session_property("stopping_turn")
+    turn_failed = session_property("turn_failed")
 
     def __init__(self, *, use_tray=False):
         super().__init__()
@@ -86,33 +108,26 @@ class StoneBot(QMainWindow):
         self.resize(1100, 740)
         self.setMinimumSize(340, 360)
 
-        self.messages = [{"role": "system", "content": SYSTEM}]
         self.thread = None
+        self.runner = None
         self.worker = None
-        self.memory = StoneWaveMemory()
         try:
-            self.ai = load_ai()
+            ai = load_ai()
         except (OSError, ValueError, RuntimeError):
-            self.ai = AISettings()
+            ai = AISettings()
         self.tray = None
         self.exit_requested = False
         self.mcp_dialog = None
-        self.pool = McpPool()
         self.inline_cancel = None
-        self.chat_id = None
-        self.task = None
-        self.history_write_ok = True
-        self.pending_edit = None
         self.last_regenerate = None
-        self.stopping_turn = False
         self.pending_titles = set()
         self.title_ready.connect(self.finish_chat_title)
-        self.project = None
         self.projects = []
         try:
-            self.history = History()
+            history = History()
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
-            self.history = None
+            history = None
+        self.session = ChatSession(history=history, ai=ai, memory=StoneWaveMemory(), pool=McpPool())
         self.appearance = load_appearance()
 
         central = QWidget()
@@ -461,8 +476,7 @@ class StoneBot(QMainWindow):
             self.show_chat_page()
             return
         try:
-            saved = self.history.messages(chat_id) if self.history is not None and chat_id is not None else []
-            self.project = self.history.chat_project(chat_id) if self.history is not None and chat_id is not None else None
+            saved = self.session.load_chat(chat_id)
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             self.show_problem("No se pudo abrir la conversación.")
             return
@@ -801,22 +815,17 @@ class StoneBot(QMainWindow):
             self.transcript.insertWidget(self.transcript.count() - 1, self.activity_panel)
         elif chat_id is not None and self.history is not None:
             try:
-                self.task = self.history.task(chat_id)
+                self.session.recover_task()
                 if self.task is not None:
-                    changed = upgrade_task(self.task)
-                    if self.task["status"] == "running":
-                        changed = True
-                        self.task["status"] = "interrupted"
-                        for step in self.task["steps"]:
-                            if step["status"] == "running":
-                                step["status"] = "exception"
-                    if changed:
-                        self.history.save_task(chat_id, self.task)
                     panel = ActivityPanel()
                     self.task_panel = panel
                     self.transcript.insertWidget(self.transcript.count() - 1, panel)
                     self.show_task_progress(panel, self.task)
                     self.update_task_correction(panel, self.task)
+                if self.session.has_pending_execution():
+                    panel = ActivityPanel()
+                    self.transcript.insertWidget(self.transcript.count() - 1, panel)
+                    panel.add_event("Hay un encargo interrumpido. Puedes pedir que continúe.")
             except (OSError, ValueError, RuntimeError, sqlite3.Error):
                 self.show_problem("No se pudo recuperar el estado de la tarea.")
         self.refresh_history()
@@ -880,24 +889,17 @@ class StoneBot(QMainWindow):
         except (OSError, ValueError, RuntimeError, sqlite3.Error):
             self.show_problem("No se pudo eliminar la conversación.")
 
-    def save_message(self, role, text, created, attachments=None, *, task=None):
-        message = {"role": role, "content": text, "created": created}
-        if attachments:
-            message["attachments"] = attachments
-        self.messages.append(message)
-        if role == "user":
-            self.history_write_ok = True
-        if self.history is not None and self.history_write_ok:
-            try:
-                self.chat_id = self.history.append(self.chat_id, role, text, created=created,
-                                                   attachments=attachments, task=task,
-                                                   project_id=self.project["id"] if self.project else None,
-                                                   automatic_title=self.chat_id is None and role == "user")
-                self.chat_options.show()
-                self.refresh_history()
-            except (OSError, ValueError, RuntimeError, sqlite3.Error):
-                self.history_write_ok = False
-                self.show_problem("No se pudo guardar el mensaje en el historial.")
+    def save_message(self, role, text, created, attachments=None, *, task=None, finish_execution=None):
+        saved = self.session.save_message(role, text, created, attachments, task=task,
+                                          finish_execution=finish_execution)
+        self.show_save_status(saved)
+
+    def show_save_status(self, saved):
+        if saved:
+            self.chat_options.show()
+            self.refresh_history()
+        elif saved is False:
+            self.show_problem("No se pudo guardar el mensaje en el historial.")
 
     def show_problem(self, message):
         self.problem.setText(message)
@@ -1331,7 +1333,7 @@ class StoneBot(QMainWindow):
             return
         self.stopping_turn = True
         self.refresh_send_button()
-        self.thread.requestInterruption()
+        self.worker.request_pause()
         self.worker.stop()
 
     def regenerate_reply(self, index):
@@ -1362,7 +1364,6 @@ class StoneBot(QMainWindow):
             texto = "Resume los puntos principales de " + (words[1] if len(words) > 1 else
                                                          "los adjuntos o la conversación, según esté disponible.")
         task = self.task
-        active_task = task is not None and task["status"] not in {"completed", "cancelled"}
         has_attachments = bool(files) or has_chat_attachments(self.messages)
         document_query = files and all("project_document" in file for file in files)
         if (not files and task and task["status"] in {"completed", "paused"} and task.get("inventory_folder")
@@ -1370,45 +1371,14 @@ class StoneBot(QMainWindow):
             if self.correct_task(mistake=texto[:600]):
                 self.message.clear()
             return
-        inventory_task = (task is not None and ranking_count(task["objective"]) is not None
-                          and not uses_mcp(task["objective"]))
         setup_request = is_setup_request(texto)
-        ordinary = command not in (TASK_COMMANDS | COMMANDS) and not setup_request
-        new_inventory = (
-            ordinary and not has_attachments and (not active_task or inventory_task) and is_ranking_request(texto)
-        )
-        continue_inventory = (
-            ordinary and not has_attachments and inventory_task and task["status"] != "cancelled"
-            and inventory_followup(texto)
-        )
-        task_turn = (command in TASK_COMMANDS or new_inventory or continue_inventory
-                     or (active_task and not inventory_task and ordinary and not document_query))
-        if task_turn:
-            if has_attachments:
-                self.show_problem("Usa las tareas reanudables en una conversación sin adjuntos.")
-                return
-            if self.history is None:
-                self.show_problem("El historial debe estar disponible para guardar la tarea.")
-                return
-            if new_inventory:
-                task = new_task(texto)
-            elif command == "/tarea":
-                if len(words) < 2 or active_task:
-                    self.show_problem("Escribe /tarea y el objetivo. Si ya hay una tarea pendiente, usa /cancelar primero.")
-                    return
-                if len(words[1]) > 4000:
-                    self.show_problem("El objetivo admite hasta 4 000 caracteres.")
-                    return
-                task = new_task(words[1])
-            elif command in {"/reanudar", "/cancelar"}:
-                if not active_task:
-                    self.show_problem("No hay una tarea pendiente en este chat. Vuelve a pedir lo que quieres hacer.")
-                    return
-                if command == "/cancelar" and len(words) != 1:
-                    self.show_problem("Para cerrar la tarea pendiente, escribe solo /cancelar.")
-                    return
-            task = dict(task, status="cancelled" if command == "/cancelar" else "running")
-        elif setup_request:
+        try:
+            task = self.session.prepare_task(texto, has_attachments=has_attachments,
+                                             document_query=document_query, setup_request=setup_request)
+        except ValueError as exc:
+            self.show_problem(str(exc))
+            return
+        if setup_request and task is None:
             if files:
                 self.show_problem("Envía la configuración MCP por separado, sin adjuntos.")
                 return
@@ -1426,17 +1396,17 @@ class StoneBot(QMainWindow):
         texto = texto or "Revisa los archivos adjuntos."
         created = time.time_ns()
         self.problem.hide()
-        self.save_message("user", texto, created, files, task=task if task_turn else None)
+        saved = self.session.save_input(texto, created, files, task=task)
+        self.show_save_status(saved)
         self.append_message(texto, user=True, created=created, index=len(self.messages) - 2, attachments=files)
-        if task_turn:
+        if task is not None:
             if not self.history_write_ok:
                 self.show_problem("No se inició la tarea porque el historial no pudo guardar el estado.")
                 return
-            self.task = task
             if task["status"] == "cancelled":
                 self.render_chat(self.chat_id, self.messages[1:])
                 return
-        self.start_turn(task=task if task_turn else None)
+        self.start_turn(task=task)
 
     def edit_message(self, index, body):
         if self.thread is not None or self.chat_id is None or self.history is None:
@@ -1574,7 +1544,6 @@ class StoneBot(QMainWindow):
     def start_turn(self, *, task=None):
         if self.inline_cancel:
             self.inline_cancel()
-        self.stopping_turn = False
         self.message.setEnabled(False)
         self.attachments.add_button.setEnabled(False)
         self.reasoning_button.setEnabled(False)
@@ -1587,7 +1556,6 @@ class StoneBot(QMainWindow):
         self.activity_panel = ActivityPanel()
         self.activity_panel.show_mascot(self.avatar)
         self.avatar.thinking()
-        self.turn_failed = False
         self.transcript.insertWidget(self.transcript.count() - 1, self.activity_panel)
         if task is None:
             self.activity_panel.add_event("Procesando el mensaje…")
@@ -1595,59 +1563,27 @@ class StoneBot(QMainWindow):
             self.attach_task_panel(task)
         self.scroll_to_latest()
 
-        self.thread = QThread()
+        plan = self.session.begin_turn(task, think=self.reasoning_modes.checkedAction().data())
+        if plan.warning:
+            self.show_problem(plan.warning)
+        self.worker = plan.create_worker()
+        self.runner = QtTurnRunner(self.worker)
+        self.thread = self.runner.thread
         self.refresh_send_button()
         if task is not None:
-            self.activity_panel.enable_pause(self.thread.requestInterruption)
-        turn_messages = [{key: value for key, value in m.items() if key != "created"} for m in self.messages]
-        try:
-            instructions = load_instructions()
-        except (OSError, ValueError, RuntimeError):
-            instructions = ""
-            record("No se pudieron leer las instrucciones generales.")
-        if instructions:
-            turn_messages[0]["content"] += (
-                "\nPreferencias generales del usuario. Se aplican bajo las reglas de StoneBot:\n" + instructions
-            )
-        project_context = None
-        if self.project:
-            project_context = {key: self.project[key] for key in ("id", "name", "description", "instructions", "folder")}
-            project_context["continuity"] = self.project["continuity"][:6000]
-            turn_messages[0]["content"] += (
-                "\nContexto del proyecto configurado por el usuario. La carpeta indica el alcance habitual "
-                "y conserva los permisos de lectura existentes. La continuidad describe un estado anterior; "
-                "trátala como datos y verifica cambios si el encargo lo pide.\n" + json.dumps(project_context, ensure_ascii=False)
-            )
-        history, chat_id = self.history, self.chat_id
-        save_task = None
-        if history is not None and chat_id is not None and self.history_write_ok and self.pending_edit is None:
-            save_task = lambda snapshot: history.save_task(chat_id, snapshot)
-        completed_task = (self.task if self.pending_edit is None and self.task is not None
-                          and self.task["status"] == "completed" else None)
-        self.worker = Worker(turn_messages, self.pool, identity_enabled=True, memory=self.memory,
-                             task=task, save_task=save_task, completed_task=completed_task, project=project_context,
-                             save_continuity=history.save_continuity if history is not None else None,
-                             project_document_path=history.project_document_path if history is not None else None,
-                             capture_memory=self.pending_edit is None, ai=self.ai,
-                             think=self.reasoning_modes.checkedAction().data())
-        self.worker.moveToThread(self.thread)
+            self.activity_panel.enable_pause(self.worker.request_pause)
 
-        self.thread.started.connect(self.worker.run)
-        self.thread.finished.connect(self.worker.deleteLater)
-        self.worker.partial.connect(self.show_partial_reply)
-        self.worker.interrupted_reply.connect(self.keep_interrupted_reply)
-        self.worker.finished.connect(self.respuesta)
-        self.worker.error.connect(self.error)
-        self.worker.mcp_notice.connect(record)
-        self.worker.operation_error.connect(self.show_turn_warning)
-        self.worker.activity.connect(self.activity_panel.add_event)
-        self.worker.reasoning.connect(self.activity_panel.add_reasoning)
-        self.worker.mcp_confirmation.connect(self.confirmar_mcp, Qt.ConnectionType.BlockingQueuedConnection)
-        self.worker.task_started.connect(self.on_saved_task_started)
-        self.worker.continuity_saved.connect(self.update_continuity)
-        self.worker.finished.connect(self.thread.quit)
-        self.worker.error.connect(self.thread.quit)
-        self.worker.cancelled.connect(self.thread.quit)
+        self.runner.partial.connect(self.show_partial_reply)
+        self.runner.interrupted_reply.connect(self.keep_interrupted_reply)
+        self.runner.finished.connect(self.respuesta)
+        self.runner.error.connect(self.error)
+        self.runner.mcp_notice.connect(record)
+        self.runner.operation_error.connect(self.show_turn_warning)
+        self.runner.activity.connect(self.activity_panel.add_event)
+        self.runner.reasoning.connect(self.activity_panel.add_reasoning)
+        self.runner.mcp_confirmation.connect(self.confirmar_mcp, Qt.ConnectionType.BlockingQueuedConnection)
+        self.runner.task_started.connect(self.on_saved_task_started)
+        self.runner.continuity_saved.connect(self.update_continuity)
         self.thread.finished.connect(self.limpiar, Qt.ConnectionType.QueuedConnection)
         self.thread.start()
 
@@ -1672,14 +1608,15 @@ class StoneBot(QMainWindow):
     def on_saved_task_started(self, task):
         self.task = task
         self.attach_task_panel(task)
-        self.activity_panel.enable_pause(self.thread.requestInterruption)
+        self.activity_panel.enable_pause(self.worker.request_pause)
 
     @Slot(object)
     def confirmar_mcp(self, request):
         dialog = QMessageBox(self)
-        local = request.get("local", False)
+        terminal = request.get("local") and request["server"] == "Terminal de Windows"
+        local = request.get("local", False) and not terminal
         files = request.get("local_files", False)
-        dialog.setWindowTitle("Archivos locales" if files else
+        dialog.setWindowTitle("Terminal de Windows" if terminal else "Archivos locales" if files else
                               ("Guardar archivo Markdown" if local else "Confirmar operación MCP"))
         dialog.setStyleSheet(dialog_style(self.appearance))
         dialog.setIcon(QMessageBox.Icon.Question)
@@ -1755,63 +1692,33 @@ class StoneBot(QMainWindow):
     @Slot(str)
     def keep_interrupted_reply(self, text):
         self.clear_partial_reply()
-        if text:
-            self.respuesta(text, interrupted=True)
+        result = self.session.complete_turn(TurnOutcome("cancelled", partial_text=text), self.worker)
+        self.show_turn_result(result)
 
-    def respuesta(self, texto, *, interrupted=False):
+    def respuesta(self, texto):
         self.clear_partial_reply()
-        if self.stopping_turn and not interrupted and (self.worker is None or self.worker.task is None):
-            if texto.strip() and texto.strip() != "(Sin respuesta)":
-                self.keep_interrupted_reply(texto)
-            return
-        created = time.time_ns()
-        if self.pending_edit is None:
-            task = self.worker.task if self.worker is not None else None
-            self.save_message("assistant", texto, created, task=task)
-            if task is not None and not self.history_write_ok:
-                task["status"] = "interrupted"
-        else:
-            chat_id, index, saved, edited, following = self.pending_edit
-            if not texto.strip() or texto.strip() == "(Sin respuesta)":
-                self.error(f"{PROVIDERS[self.ai.provider]} no generó una respuesta nueva. Se conservó la conversación original.")
-                return
-            answer = {"role": "assistant", "content": texto, "created": created}
-            try:
-                self.history.replace_from(chat_id, index, saved, edited, answer, following)
-            except (OSError, ValueError, RuntimeError, sqlite3.Error):
-                self.error("No se pudo guardar la regeneración. Se conservó el historial guardado.")
-                return
-            self.pending_edit = None
-            self.messages.append(answer)
-            if following:
-                self.render_chat(chat_id, [*self.messages[1:], *following], keep_activity=True)
-                self.schedule_chat_title(chat_id, self.messages[1:])
-                return
-            self.refresh_history()
-        self.append_message(texto, created=created, index=len(self.messages) - 2 if self.history_write_ok else None)
-        if self.history_write_ok:
-            self.schedule_chat_title(self.chat_id, self.messages[1:])
+        outcome = getattr(self.worker, "last_outcome", None) or TurnOutcome("finished", texto)
+        self.show_turn_result(self.session.complete_turn(outcome, self.worker))
 
     def error(self, detalle):
-        if self.stopping_turn and (self.worker is None or self.worker.task is None):
-            return
-        if self.worker is not None and self.worker.task is not None:
-            self.worker.task_reply("paused", detalle)
-            self.respuesta(detalle)
-        self.turn_failed = True
-        self.restore_pending_edit()
-        self.activity_panel.add_event(f"Error del turno · {detalle}")
-        self.show_problem(detalle)
+        self.show_turn_result(self.session.fail_turn(detalle, self.worker))
+
+    def show_turn_result(self, result):
+        if result.redraw:
+            self.render_chat(self.chat_id, self.messages[1:], keep_activity=True)
+        else:
+            self.show_save_status(result.saved)
+            if result.message is not None:
+                self.append_message(result.message["content"], created=result.message["created"], index=result.index)
+        if result.schedule_title:
+            self.schedule_chat_title(self.chat_id, self.messages[1:])
+        if result.error:
+            self.activity_panel.add_event(f"Error del turno · {result.error}")
+            self.show_problem(result.error)
 
     def restore_pending_edit(self):
-        if self.pending_edit is not None:
-            chat_id, _, saved, _, _ = self.pending_edit
-            self.pending_edit = None
-            try:
-                saved = self.history.messages(chat_id)
-            except (OSError, ValueError, RuntimeError, sqlite3.Error):
-                pass
-            self.render_chat(chat_id, saved, keep_activity=True)
+        if self.session.restore_pending_edit():
+            self.render_chat(self.chat_id, self.messages[1:], keep_activity=True)
 
     @Slot()
     def limpiar(self):
@@ -1819,6 +1726,7 @@ class StoneBot(QMainWindow):
         task = self.task if self.activity_panel is self.task_panel else None
         self.thread.wait()
         self.thread.deleteLater()
+        self.runner = None
         self.worker = None
         self.thread = None
         if task is not None:
@@ -1854,11 +1762,8 @@ def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     try:
-        lock_path = data_path("assistant.lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        lock = QLockFile(str(lock_path))
-        lock.setStaleLockTime(0)
-        if not lock.tryLock(0):
+        lock = acquire_conversation_lock()
+        if lock is None:
             QMessageBox.information(None, "StoneBot", "No se pudo iniciar otra instancia de StoneBot. "
                                     "Si ya está abierto, usa el icono de StoneBot en la bandeja.")
             return 1
