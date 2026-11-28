@@ -69,3 +69,5 @@ Para aprobar la reserva, cada modelo debe completar **al menos 10 de 12** con ev
 La decisión de cierre exige además suites automatizadas en verde y evidencia Desktop–CLI con proveedor simulado y perfiles temporales. Se mantienen los controles del plan sobre consulta directa, cadena, autorización, denegación, Detener, pausa, reanudación, reapertura y bandeja. Esta preparación conserva el motor y el prompt de las revisiones fijas. 5.8 permanece abierto hasta revisar la evidencia completa.
 
 Durante la preparación se comprobó la vista previa de PowerShell, la creación de las doce fixtures y el listado STDIO de sus conectores sintéticos. Estas verificaciones no invocaron modelos.
+
+La [conciliación de los 144 intentos](19-resultados-validacion-final-5.8.md) documenta los resultados y la decisión de mantener 5.8 abierto.
