@@ -66,3 +66,5 @@ Una lectura posterior estructurada, útil y sin señales de parcialidad puede re
 La corrección y la evidencia focal permiten **pasar a una validación independiente**. Los 30 intentos son diagnósticos y conservan su calificación original. La corrección de R02.2 se verificó por simulación. Fija la revisión correctiva y la referencia antes de abrir casos nuevos. Conserva los 8192 tokens efectivos, descubrimiento MCP, los presupuestos, la rúbrica original y el umbral de al menos 10 de 12 intentos reservados por modelo. Exige además superar la referencia o igualarla si ya alcanzaba la meta, mantener los controles de seguridad y revisar utilidad y fundamentación. 5.8 sigue abierto hasta conciliar esa evidencia.
 
 Tras la corrección pasaron las 38 suites de Windows y la paridad Desktop–CLI con proveedor simulado. La verificación no repitió la corrida con Ollama.
+
+La siguiente campaña queda fijada en el [protocolo de validación independiente definitiva](22-validacion-independiente-definitiva-5.8.md).
