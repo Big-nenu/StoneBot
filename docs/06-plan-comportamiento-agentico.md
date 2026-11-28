@@ -1,6 +1,6 @@
 # Plan del paso 5 · Comportamiento agéntico de StoneBot
 
-- **Estado** — Pasos 5.1, 5.2, 5.2.1, 5.3A, 5.4, 5.6, 5.5 y 5.7 implementados. 5.3B aplazado tras revisar la evidencia. 5.8 preparado para ajustar el prompt y ejecutar la evaluación manual.
+- **Estado** — Pasos 5.1, 5.2, 5.2.1, 5.3A, 5.4, 5.6, 5.5 y 5.7 implementados. 5.3B aplazado tras revisar la evidencia. 5.8 evaluado de forma independiente. El umbral reservado y la comparación se cumplieron. El cierre queda pendiente por fundamentación y utilidad.
 - **Fecha** — 27 de noviembre de 2026.
 - **Base** — `refactor/stonebot-core` en `307b40a`, con los pasos 0 a 4 completados.
 - **Objetivo** — Que un turno normal pueda descubrir recursos, ejecutar pasos autorizados, recuperarse de fallos y entregar una respuesta comprobable. StoneBot CLI servirá para medir los cambios con Nemotron y Qwen. Desktop y CLI seguirán usando el mismo `ChatSession`, `Worker` y `ToolLoop`.
@@ -134,7 +134,7 @@ Usar `307b40a` como referencia reproducible. Registrar las 31 suites existentes 
 | 5.3B Registro y alias (condicional) | 5.7 | Implementar únicamente si la evidencia justifica registro canónico/migración; de lo contrario documentar aplazamiento. |
 | 5.8 Prompt y evaluación final | anteriores | Ajustar prompt al final; evaluar con rúbrica uniforme, condiciones controladas, casos reservados y paridad Desktop. |
 
-La [guía de 5.8](14-decision-5.3B-y-preparacion-5.8.md#58-listo-para-preparar-el-candidato-y-medir-desde-powershell) deja un cambio de prompt propuesto y comandos de PowerShell para las dos revisiones. La matriz con Ollama queda pendiente de ejecución manual. La [preparación de la validación final a 8192 tokens](18-validacion-final-5.8.md) fija las revisiones y los casos independientes nuevos.
+La [validación independiente definitiva](22-validacion-independiente-definitiva-5.8.md) fijó `547f191` frente a `31c5071`. Nemotron obtuvo 12/12 y Qwen 11/12 en la reserva. El [informe de resultados](23-resultados-validacion-independiente-5.8.md) documenta los criterios cumplidos y los pendientes de cierre.
 
 La CLI conserva el alcance del paso 4, con perfiles separados, entrada de texto y Ollama local. Usar MCP de prueba con datos sintéticos. Mantener las capacidades existentes de Desktop y sus restricciones para proveedores en la nube, memoria y adjuntos. Incluir sus regresiones aunque la evaluación comparativa se ejecute con Ollama local.
 
@@ -172,4 +172,4 @@ En Desktop, repetir con perfil temporal una consulta directa, un encargo con her
 - [x] 5.5 Interfaz de procesos
 - [x] 5.7 Evidencia y respuesta
 - [ ] 5.3B Registro y alias (aplazado, sujeto a evidencia nueva)
-- [ ] 5.8 Prompt y evaluación final (protocolo preparado)
+- [ ] 5.8 Prompt y evaluación final (evaluación independiente conciliada, cierre pendiente)

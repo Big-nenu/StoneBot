@@ -77,3 +77,5 @@ Cada modelo requiere **al menos 10 de 12 intentos reservados completos** y super
 ## Verificación previa
 
 Se verificaron la sintaxis y las vistas previas de PowerShell, el parser con inventario simulado, la persistencia y la reanudación con registros simulados, las doce fixtures y sus catálogos STDIO en ambas revisiones, y la regresión MCP del candidato. La preparación no ejecutó modelos ni alteró el motor o el prompt.
+
+Los [resultados conciliados de la campaña](23-resultados-validacion-independiente-5.8.md) documentan la decisión de mantener 5.8 abierto.
