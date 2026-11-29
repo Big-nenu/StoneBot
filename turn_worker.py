@@ -82,7 +82,8 @@ from tool_loop import EndTurn, ToolLoop, ToolResult
 from turn_catalog import build_turn_catalog, native_tools
 from turn_budget import BudgetLimits, NO_PROGRESS, ProviderUnavailable, REPAIRS, TurnBudget, TurnLimit
 from turn_delivery import REPORT_FORMAT, report_draft, report_evidence, report_target
-from workspace import verified_edit_diff, verified_edit_report, workspace_path
+from workspace import verified_edit_delta, verified_edit_diff, verified_edit_report, workspace_path
+import workspace_git
 from turn_evidence import Evidence
 from turn_events import NullEvents, TurnEvents, TurnOutcome
 
@@ -244,8 +245,11 @@ class Worker:
                                             preserve=self.task is not None or self.budget.reason is not None,
                                             summarize_process=not effect_request(self.messages) and not effect_claim(text),
                                             recovered=recovered)
-            if self.workspace is not None and (edits := verified_edit_report(steps)):
-                text = "\n\n".join(part for part in (text, edits) if part)
+            if self.workspace is not None:
+                deliveries = [step["result"] for step in steps
+                              if step["tool"] == workspace_git.PREPARE_COMMIT.function.name
+                              and step["status"] == "verificada en disco" and step.get("result")]
+                text = "\n\n".join(part for part in (text, verified_edit_report(steps), *deliveries) if part)
             text = self.private_answer(text)
             outcome = (replace(outcome, partial_text=text) if outcome.kind == "cancelled"
                        else replace(outcome, text=text))
@@ -973,6 +977,8 @@ class Worker:
             step["workspace_changed"] = original != updated
             if patch:
                 step["workspace_diff"] = patch
+            if step["workspace_changed"]:
+                step["workspace_delta"] = verified_edit_delta(original, updated)
         receipt = f"Archivo guardado y verificado en {path}."
         model_content = f"{receipt}\nDiff verificado de esta edición:\n{patch}" if patch else None
         return ToolResult(receipt, reuse=False, status="verificada en disco", model_content=model_content)
@@ -1403,7 +1409,8 @@ class Worker:
                             "Cuando el encargo incluya pruebas o un diff, obtén sus resultados con el ejecutor autorizado. "
                             "Para explicar tus cambios, usa el diff verificado que devuelve edit_local_text. "
                             "El resultado de git diff describe el estado del repositorio y puede incluir cambios previos. "
-                            "StoneBot mostrará las salidas verificadas. Resume los cambios con tus palabras.")
+                            "StoneBot mostrará las salidas verificadas. Resume los cambios con tus palabras. "
+                            "Si el usuario pide preparar un commit de tus ediciones, usa prepare_workspace_commit.")
             if workspace:
                 context += ("\nÁmbito local del proyecto. La carpeta conserva sus permisos. Verifica el estado anterior "
                             "si el encargo lo pide. Datos: " + json.dumps(workspace, ensure_ascii=False))
@@ -1947,6 +1954,9 @@ class Worker:
             if self.task is not None:
                 restricted_specs.append(REPORT)
 
+            commit_tool = workspace_git.PREPARE_COMMIT.function.name if self.workspace is not None and native_edit else None
+            if commit_tool:
+                specs.append(workspace_git.PREPARE_COMMIT)
             catalog = build_turn_catalog(specs, local_aliases, external=external, memory_tools=memory_tools)
             local_reads = {item.function.name for item in restricted_specs} | {RECALL.function.name}
             if general_local:
@@ -1957,6 +1967,8 @@ class Worker:
             private_scope = local_reads | ({LOCAL_MARKDOWN.function.name} if local_markdown else set())
             if native_edit:
                 private_scope.add(native_files.EDIT.function.name)
+            if commit_tool:
+                private_scope.add(commit_tool)
             if ordinary_turn and not self.ai.cloud and not external_requested and EXPERIENCES_TOOL in specs:
                 private_scope.add(query_experiences.__name__)
             if self.workspace is not None:
@@ -2817,6 +2829,29 @@ class Worker:
                                             "cobertura": "parcial" if data.get("truncado") else "indeterminada",
                                             "directivas_aisladas": json.loads(model_content).get("directivas_aisladas", 0) if model_content else 0})
 
+            async def execute_workspace_commit(name, arguments):
+                if any(step["tool"] == name and step["status"] != "sin ejecutar"
+                       for step in journal.state["steps"][:-1]):
+                    return ToolResult("Ya hay una entrega de Git registrada para este encargo.", reuse=False,
+                                      status="sin ejecutar", code="EFECTO_YA_REGISTRADO")
+                try:
+                    plan = await asyncio.to_thread(workspace_git.prepare_commit, self.workspace, journal.state["steps"],
+                                                   LocalFiles(load_file_settings()), arguments["message"])
+                except (OSError, ValueError, IsolationError) as exc:
+                    return ToolResult(str(exc), reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
+                if not await self.confirm_external("Git local", "Preparar commit selectivo", plan.preview(), local=True):
+                    return ToolResult("La entrega de Git quedó pendiente de autorización.", reuse=False,
+                                      status="sin ejecutar", code="OPERACION_DENEGADA")
+                self.check_pause()
+                journal.dispatched()
+                try:
+                    commit, ref = await asyncio.to_thread(workspace_git.register_commit, plan, LocalFiles(load_file_settings()))
+                except (OSError, ValueError, IsolationError) as exc:
+                    return ToolResult(f"No pude confirmar la entrega de Git. {exc}", reuse=False, status="sin confirmar")
+                return ToolResult(f"Commit local `{commit}` verificado en `{ref}`. "
+                                  f"Archivos incluidos: {', '.join(file.relative for file in plan.files)}.",
+                                  reuse=False, status="verificada en disco")
+
             async def execute_discovery(name, arguments):
                 self.used_external_source = True
                 boundary = catalog.boundary
@@ -2836,6 +2871,8 @@ class Worker:
             catalog.register(memory_tools, execute_memory)
             if native_edit:
                 catalog.register([native_files.EDIT.function.name], execute_native_edit)
+            if commit_tool:
+                catalog.register([commit_tool], execute_workspace_commit)
             if general_local:
                 catalog.register([native_math.CALCULATE.function.name], native_math.calculate)
             catalog.register(web_names, execute_native_web)
@@ -2939,7 +2976,7 @@ class Worker:
                 nonlocal uncertain_effect
                 if self.operation_denied:
                     limit_after_denial()
-                if (name in PROCESS_NAMES or name in memory_tools or name == native_files.EDIT.function.name) and isinstance(result, ToolResult):
+                if (name in PROCESS_NAMES or name in memory_tools or name in {native_files.EDIT.function.name, commit_tool}) and isinstance(result, ToolResult):
                     uncertain_effect |= result.status == "sin confirmar" and name != process_tools.QUERY
                 if uncertain_effect:
                     limit_to_verification()

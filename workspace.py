@@ -1,6 +1,8 @@
 """Alcance local de la CLI y registro de cambios en archivos del proyecto."""
 
+from base64 import b64encode
 from difflib import unified_diff
+from hashlib import sha256
 from pathlib import Path
 
 from local_files import LocalFiles, load_settings, local_path, path_identity
@@ -37,6 +39,19 @@ def verified_edit_diff(root, path, original, updated):
             return patch + "[Diff abreviado]\n"
         patch += row
     return patch
+
+
+def verified_edit_delta(original, updated):
+    """Guarda el tramo necesario para reconstruir el archivo previo a la edición."""
+    if original is None:
+        return {"antes": None, "despues": sha256(updated).hexdigest()}
+    shared = min(len(original), len(updated))
+    start = next((i for i, pair in enumerate(zip(original, updated)) if pair[0] != pair[1]), shared)
+    suffix = next((i for i in range(shared - start) if original[-1 - i] != updated[-1 - i]), shared - start)
+    old_end = len(original) - suffix
+    return {"antes": sha256(original).hexdigest(), "despues": sha256(updated).hexdigest(),
+            "inicio": start, "longitud_nueva": len(updated) - suffix - start,
+            "tramo_anterior": b64encode(original[start:old_end]).decode("ascii")}
 
 
 def verified_edit_report(steps):
