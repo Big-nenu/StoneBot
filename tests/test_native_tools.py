@@ -107,6 +107,31 @@ def test_web(root, pool):
         "text/xml", False)):
         assert native_web.search("ejemplo")["resultados"] == [{"titulo": "Ejemplo", "url": "https://example.com"}]
 
+    html = ('<main><div>Controles del sitio</div><div class="markdown-body rendered">'
+            '<h2>Cambios</h2><div>Se redujo el uso de memoria.</div><p>Se conserva este párrafo.</p>'
+            '</div><p>Pie de la interfaz</p></main>')
+    with patch("native_web.fetch", return_value=("https://example.com", html, "text/html", False)):
+        assert native_web.read_page("https://example.com")["contenido"] == (
+            "Cambios\nSe redujo el uso de memoria.\nSe conserva este párrafo.")
+
+
+def test_save_after_web_draft(root, pool):
+    target = root / "informe-web.md"
+    url = "https://example.com/release"
+    data = {"estado": "ok", "url": url, "contenido": "La versión 2 reduce el uso de memoria.", "truncado": False}
+    with patch("native_web.read_page", return_value=data):
+        worker, _, model = run(root, pool, f'Investiga los cambios y guarda el informe en "{target}".',
+            call("web_fetch", url=url),
+            reply("La versión reduce el uso de memoria. Falta guardar el informe."),
+            call("edit_local_text", path=str(target), action="create", text=f"Menor uso de memoria. Fuente: {url}"),
+            reply(f"Informe guardado en {target}."))
+    assert "Revisión interna del cierre" in model.requests[2]["messages"][0]["content"]
+    assert "edit_local_text" in model.requests[2]["tools"]
+    assert "ejecutar_proceso" not in model.requests[2]["tools"]
+    assert "web_fetch" not in model.requests[3]["tools"]
+    assert target.read_text(encoding="utf-8") == f"Menor uso de memoria. Fuente: {url}"
+    assert worker.execution.state["steps"][-1]["status"] == "verificada en disco"
+
 
 def test_completion_boundary(root, pool):
     target = root / "no-debe-crearse.txt"
@@ -174,6 +199,8 @@ if __name__ == "__main__":
             print("PASS lectura, edición real, creación y denegación")
             test_web(root, pool)
             print("PASS web, consentimiento y aislamiento privado (red simulada)")
+            test_save_after_web_draft(root, pool)
+            print("PASS guardado verificado tras leer una página y revisar el borrador")
             test_completion_boundary(root, pool)
             print("PASS revisión web sin escrituras y saludos sin rondas extra")
             test_save_after_draft_without_mcp(root, pool)

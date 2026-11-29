@@ -99,18 +99,25 @@ class Page(HTMLParser):
         self.main_depth = 0
         self.text = []
         self.main = []
+        self.markdown = []
+        self.markdown_depth = 0
 
     def add(self, text):
         if not self.hidden:
             self.text.append(text)
             if self.main_depth:
                 self.main.append(text)
+            if self.markdown_depth:
+                self.markdown.append(text)
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "noscript", "template", "nav", "footer"):
             self.hidden += 1
         if tag == "main":
             self.main_depth += 1
+        if tag == "div" and (self.markdown_depth or (self.main_depth and not self.hidden
+                and "markdown-body" in (dict(attrs).get("class") or "").split())):
+            self.markdown_depth += 1
         if tag in ("p", "br", "li", "h1", "h2", "h3", "h4", "div", "section", "article", "main"):
             self.add("\n")
 
@@ -121,6 +128,8 @@ class Page(HTMLParser):
             self.main_depth = max(0, self.main_depth - 1)
         if tag in ("p", "li", "h1", "h2", "h3", "h4", "div", "section", "article"):
             self.add("\n")
+        if tag == "div" and self.markdown_depth:
+            self.markdown_depth -= 1
 
     def handle_data(self, data):
         self.add(data)
@@ -132,7 +141,8 @@ def read_page(url):
         parser = Page()
         parser.feed(body)
         main = "".join(parser.main)
-        visible = main if main.strip() else "".join(parser.text)
+        markdown = "".join(parser.markdown)
+        visible = next((part for part in (markdown, main) if part.strip()), "".join(parser.text))
         body = "\n".join(" ".join(line.split()) for line in visible.splitlines() if line.strip())
     return {"estado": "ok", "url": final, "contenido": body[:MAX_TEXT],
             "truncado": truncated or len(body) > MAX_TEXT}

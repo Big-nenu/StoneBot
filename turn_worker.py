@@ -2015,7 +2015,7 @@ class Worker:
                 review_scope = (set(registered_reads) | set(activity_tools) | web_names |
                                 {RECALL.function.name, query_experiences.__name__, native_math.CALCULATE.function.name} |
                                 {name for name, entry in external.items() if safe_read(entry[2])})
-                if any(name == native_files.READ.function.name and fields.get("estado") == "ok"
+                if any(name in {native_files.READ.function.name, native_web.FETCH.function.name} and fields.get("estado") == "ok"
                        for name, fields, _ in self.evidence.observations):
                     review_scope.add(native_files.EDIT.function.name)
                 available = catalog.available & review_scope
