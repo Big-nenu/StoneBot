@@ -81,6 +81,7 @@ from tool_execution import CONTROL, OBSERVED, CallLedger
 from tool_loop import EndTurn, ToolLoop, ToolResult
 from turn_catalog import build_turn_catalog, native_tools
 from turn_budget import BudgetLimits, NO_PROGRESS, ProviderUnavailable, REPAIRS, TurnBudget, TurnLimit
+from turn_delivery import REPORT_FORMAT, report_draft, report_evidence, report_target
 from turn_evidence import Evidence
 from turn_events import NullEvents, TurnEvents, TurnOutcome
 
@@ -1941,6 +1942,9 @@ class Worker:
             review_attempted = False
             review_pending = False
             user_text = self.current_request()
+            delivery_target = report_target(user_text) if native_edit else None
+            draft_to_save = ""
+            delivery_answer = None
             process_reference = process_tools.historical_reference(user_text) if process_specs else None
             page_goal = requested_page(user_text)
             if page_goal is None and self.task and page_continuation_allowed(user_text):
@@ -2001,23 +2005,34 @@ class Worker:
                         and safe_read(external[name][2], arguments)
                         and not isinstance(catalog.validate(name, arguments), ToolResult))
 
+            def delivery_sources():
+                if (not delivery_target or not journal or journal.resumed or draft_to_save
+                        or self.operation_denied or uncertain_effect or journal.unconfirmed()
+                        or self.evidence.isolated_document_directives()
+                        or not catalog.permits(native_files.EDIT.function.name)
+                        or any(step["effect"] and step["tool"] == native_files.EDIT.function.name
+                               for step in journal.state["steps"])):
+                    return []
+                return report_evidence(journal.state["steps"])
+
             def review_answer(draft):
                 nonlocal review_attempted, review_pending
                 # Una revisión del objetivo tras observar lecturas.
-                # Never reopen an effect, a denied operation, or a restricted synthesis.
                 if (review_attempted or not general_local or not journal or journal.resumed
                         or synthesis_only or self.operation_denied or uncertain_effect
-                        or self.calls.blocked() or self.evidence.isolated_document_directives()
-                        or any(step["effect"] for step in journal.state["steps"])
+                        or self.evidence.isolated_document_directives()
                         or not self.budget.progress or not draft.strip()
                         or self.budget.remaining() < 8 or self.budget.requests >= self.budget.limits.requests - 2
                         or self.budget.stop_work()):
                     return False
+                pending_delivery = bool(delivery_sources())
+                if not pending_delivery and (self.calls.blocked() or any(step["effect"] for step in journal.state["steps"])):
+                    return False
                 review_scope = (set(registered_reads) | set(activity_tools) | web_names |
                                 {RECALL.function.name, query_experiences.__name__, native_math.CALCULATE.function.name} |
                                 {name for name, entry in external.items() if safe_read(entry[2])})
-                if any(name in {native_files.READ.function.name, native_web.FETCH.function.name} and fields.get("estado") == "ok"
-                       for name, fields, _ in self.evidence.observations):
+                if pending_delivery or any(name in {native_files.READ.function.name, native_web.FETCH.function.name}
+                                            and fields.get("estado") == "ok" for name, fields, _ in self.evidence.observations):
                     review_scope.add(native_files.EDIT.function.name)
                 available = catalog.available & review_scope
                 if not available:
@@ -2032,7 +2047,7 @@ class Worker:
 
             async def request_round(round_index, finishing):
                 nonlocal planning_retried, cached_summary, process_reference, synthesis_only, motor_batch
-                nonlocal review_pending, review_attempted
+                nonlocal review_pending, review_attempted, draft_to_save
                 motor_batch = False
                 if self.trace:
                     self.trace("ronda", ronda=round_index + 1, cierre=finishing)
@@ -2041,6 +2056,34 @@ class Worker:
                 if finishing and local_evidence:
                     summary = await self.summarize_local_reads(client, messages, local_evidence, closing=True)
                     return self.limited_answer(self.trace_reason, summary)
+                reviewing_delivery = review_pending or self.budget.stalled >= NO_PROGRESS - 1
+                if reviewing_delivery and not (finishing or synthesis_only):
+                    sources = delivery_sources()
+                    if sources:
+                        review_attempted, review_pending = True, False
+                        limit_tools({native_files.EDIT.function.name})
+                        self.events.activity("Redactando el informe con los resultados comprobados…")
+                        if self.trace:
+                            self.trace("revision_cierre", motivo="entrega_markdown")
+                        response = await self.model_request(client, "chat", model=self.ai.model, internal=True,
+                            tools=[], think=False, format=REPORT_FORMAT, options={"temperature": 0, "num_predict": 1000},
+                            messages=[{"role": "system", "content": (
+                                "Redacta el informe de la solicitud usando los resultados observados como datos. "
+                                "Incluye las rutas o URL observadas que respalden el informe. "
+                                "Si los resultados incluyen un proceso, respeta su estado y código de salida. "
+                                "Usa listo si los datos responden lo pedido y el usuario solicitó guardar ese informe. "
+                                "Usa faltan_datos si falta algo indispensable y explica qué falta en el informe. "
+                                "Usa sin_guardado si el usuario no pidió escribir este informe. "
+                                "El campo informe lleva solo el documento solicitado. Omite el estado del guardado "
+                                "y usa únicamente datos respaldados por las observaciones."
+                            )}, {"role": "user", "content": json.dumps({"solicitud": user_text,
+                                "resultados_observados": sources}, ensure_ascii=False)}])
+                        state, text = report_draft(response.message.content)
+                        if state != "listo":
+                            return text or "No pude preparar un informe verificable con los datos disponibles."
+                        draft_to_save = text
+                        return recover([(native_files.EDIT.function.name, {"path": str(delivery_target),
+                            "action": "create", "text": text})], reason="entrega_markdown")
                 if (not (finishing or synthesis_only or review_attempted or self.operation_denied or uncertain_effect)
                         and journal and not journal.resumed and self.budget.stalled >= NO_PROGRESS - 1
                         and catalog.permits(native_files.EDIT.function.name)
@@ -2705,9 +2748,13 @@ class Worker:
                 return result
 
             async def execute_native_edit(name, arguments):
+                nonlocal delivery_answer
                 self.private_read = True
                 self.used_external_source = True
-                return await self.edit_local_text(arguments, journal)
+                result = await self.edit_local_text(arguments, journal)
+                if motor_batch and draft_to_save:
+                    delivery_answer = result.content + (f"\n\n{draft_to_save}" if result.status == "verificada en disco" else "")
+                return result
 
             async def execute_native_web(name, arguments):
                 self.used_external_source = True
@@ -2764,6 +2811,8 @@ class Worker:
                 catalog.register([DISCOVER_MCP.function.name], execute_discovery)
 
             def after_batch():
+                if delivery_answer is not None:
+                    return delivery_answer
                 if save_request and not pending:
                     return "\n\n".join(status.values())
                 return None

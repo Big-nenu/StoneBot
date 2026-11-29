@@ -139,15 +139,13 @@ def test_save_after_web_draft(root, pool):
     url = "https://example.com/release"
     data = {"estado": "ok", "url": url, "contenido": "La versión 2 reduce el uso de memoria.", "truncado": False}
     with patch("native_web.read_page", return_value=data):
-        worker, _, model = run(root, pool, f'Investiga los cambios y guarda el informe en "{target}".',
+        worker, events, model = run(root, pool, f'Investiga los cambios y guarda el informe en "{target}".',
             call("web_fetch", url=url),
             reply("La versión reduce el uso de memoria. Falta guardar el informe."),
-            call("edit_local_text", path=str(target), action="create", text=f"Menor uso de memoria. Fuente: {url}"),
-            reply(f"Informe guardado en {target}."))
-    assert "Revisión interna del cierre" in model.requests[2]["messages"][0]["content"]
-    assert "edit_local_text" in model.requests[2]["tools"]
-    assert "ejecutar_proceso" not in model.requests[2]["tools"]
-    assert "web_fetch" not in model.requests[3]["tools"]
+            reply(json.dumps({"estado": "listo", "informe": f"Menor uso de memoria. Fuente: {url}"})))
+    assert len(model.requests) == 3 and not model.requests[2]["tools"]
+    assert url in model.requests[2]["messages"][-1]["content"]
+    assert str(target) in events.result.text
     assert target.read_text(encoding="utf-8") == f"Menor uso de memoria. Fuente: {url}"
     assert worker.execution.state["steps"][-1]["status"] == "verificada en disco"
 
@@ -163,12 +161,9 @@ def test_save_after_stalled_search(root, pool):
             call("web_fetch", url=url),
             call("web_search", query="fecha del lanzamiento"),
             call("web_search", query="fecha en las notas"),
-            call("edit_local_text", path=str(target), action="create", text=f"14 de marzo. Fuente: {url}"),
-            reply(f"Informe guardado en {target}."))
+            reply(json.dumps({"estado": "listo", "informe": f"14 de marzo. Fuente: {url}"})))
     review = model.requests[4]
-    assert "Revisión interna del cierre" in review["messages"][0]["content"]
-    assert "edit_local_text" in review["tools"]
-    assert not {"web_search", "web_fetch", "ejecutar_proceso"}.intersection(review["tools"])
+    assert not review["tools"] and url in review["messages"][-1]["content"]
     assert target.read_text(encoding="utf-8") == f"14 de marzo. Fuente: {url}"
     assert worker.execution.state["steps"][-1]["status"] == "verificada en disco"
 
@@ -196,7 +191,7 @@ def test_save_after_draft_without_mcp(root, pool):
     first.write_text("Cantidad: 18", encoding="utf-8")
     second.write_text("Cantidad: 13", encoding="utf-8")
     for approve in (True, False):
-        target = root / f"resumen-{approve}.md"
+        target = root / f"resumen-{approve}.txt"
         with patch.dict(os.environ, {"STONEBOT_DISCOVER_MCP": "0"}):
             worker, _, model = run(root, pool, f'Compara "{first}" y "{second}" y guarda el resumen en "{target}".',
                 call("read_local_text", path=str(first)),
@@ -215,6 +210,47 @@ def test_save_after_draft_without_mcp(root, pool):
         assert worker.execution.state["steps"][-1]["status"] == ("verificada en disco" if approve else "sin ejecutar")
         if approve:
             assert target.read_text(encoding="utf-8") == "Diferencia: 5"
+
+
+def test_delivery_from_local_evidence(root, pool):
+    first, second = root / "primero.txt", root / "segundo.txt"
+    first.write_text("Primera muestra: 18 unidades", encoding="utf-8")
+    second.write_text("Segunda muestra: 13 unidades", encoding="utf-8")
+    for state, approve in (("listo", True), ("listo", False), ("faltan_datos", True)):
+        target = root / f"entrega-{state}-{approve}.md"
+        content = "La diferencia comprobada es de 5 unidades." if state == "listo" else "Falta identificar el lote."
+        worker, events, model = run(root, pool, f'Compara "{first}" y "{second}" y guarda el resumen en "{target}".',
+            call("read_local_text", path=str(first)), call("read_local_text", path=str(second)),
+            call("calculate", operation="subtract", left=18, right=13),
+            reply("Falta guardar el informe."), reply(json.dumps({"estado": state, "informe": content})), approve=approve)
+        completion = model.requests[-1]
+        assert not completion["tools"]
+        payload = json.loads(completion["messages"][-1]["content"])
+        assert len(payload["resultados_observados"]) == 3
+        if state == "listo" and approve:
+            assert target.read_text(encoding="utf-8") == content and str(target) in events.result.text
+        else:
+            assert not target.exists()
+            if not approve:
+                assert worker.execution.state["steps"][-1]["status"] == "sin ejecutar"
+            else:
+                assert content in events.result.text and not any(step["effect"] for step in worker.execution.state["steps"])
+
+
+def test_delivery_from_verified_process(root, pool):
+    program = root / "prueba.py"
+    program.write_text('print("PRUEBA-VERDE-37")\n', encoding="utf-8")
+    target = root / "informe-proceso.md"
+    report = "La prueba imprimió PRUEBA-VERDE-37 y terminó con código 0."
+    worker, _, model = run(root, pool, f'Ejecuta "{program}" y guarda un informe en "{target}".',
+        call("ejecutar_proceso", programa=sys.executable, argumentos=["-B", str(program)], cwd=str(root), espera_ms=2000),
+        reply("La prueba terminó. Falta guardar el informe."),
+        reply(json.dumps({"estado": "listo", "informe": report})))
+    assert not model.requests[-1]["tools"]
+    payload = json.loads(model.requests[-1]["messages"][-1]["content"])
+    assert "PRUEBA-VERDE-37" in payload["resultados_observados"][0]["resultado"]
+    assert target.read_text(encoding="utf-8") == report
+    assert [step["tool"] for step in worker.execution.state["steps"]] == ["iniciar_proceso", "edit_local_text"]
 
 
 def test_powershell(root):
@@ -247,6 +283,10 @@ if __name__ == "__main__":
             print("PASS revisión web sin escrituras y saludos sin rondas extra")
             test_save_after_draft_without_mcp(root, pool)
             print("PASS lectura y guardado confirmado tras un borrador con MCP desactivado")
+            test_delivery_from_local_evidence(root, pool)
+            print("PASS entrega separada con lecturas locales, cálculo, denegación y datos insuficientes")
+            test_delivery_from_verified_process(root, pool)
+            print("PASS entrega separada desde la salida de un proceso real")
             test_powershell(root)
             print("PASS PowerShell real con alias y directorio por defecto")
     finally:
