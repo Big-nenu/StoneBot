@@ -25,6 +25,7 @@ PROCESS_NAMES = {START, QUERY, CANCEL}
 WAIT_MS = 1500
 MAX_WAIT_MS = 2000
 TERMINAL = {"terminado", "cancelado", "fallido"}
+REPEAT_AFTER_EDIT = "repetir_tras_editar"
 WAIT_FIELD = {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_MS,
               "description": "Espera máxima en milisegundos. Por defecto, 1500. Usa 0 para devolver el estado actual."}
 
@@ -35,7 +36,10 @@ PROCESS_TOOLS = [
               {"programa": {"type": "string", "description": "powershell, powershell.exe, cmd, cmd.exe o ruta absoluta del .exe"},
                "argumentos": {"type": "array", "items": {"type": "string"}},
                "cwd": {"type": "string", "description": "Carpeta absoluta. Por defecto la carpeta del proyecto o la carpeta personal."},
-               "espera_ms": WAIT_FIELD}, ["programa"]),
+               "espera_ms": WAIT_FIELD,
+               REPEAT_AFTER_EDIT: {"type": "boolean", "description": "En una carpeta de trabajo, pide volver a ejecutar "
+                                   "el mismo comando terminado tras una edición verificada en este turno. Requiere permiso nuevo."}},
+              ["programa"]),
     read_tool(MANAGE, "Lista ejecuciones del chat, consulta por ID o solicita cancelar por ID con autorización. "
               "Al consultar, omite el cursor para continuar donde quedó la lectura o usa 0 para releer.",
               {"accion": {"type": "string", "enum": ["listar", "consultar", "cancelar"]}, "id": {"type": "string"},
@@ -121,6 +125,21 @@ def latest_runs(steps):
         elif step.get("run_id"):
             runs[step["run_id"]] = (step.get("process_state", "sin confirmar"), False)
     return runs
+
+
+def repeat_after_workspace_edit(journal, previous):
+    if journal.resumed or previous["status"] != "registro comprobado" or not previous.get("run_id"):
+        return False
+    steps = journal.state["steps"]
+    state, _ = latest_runs(steps).get(previous["run_id"], (None, False))
+    if state != "terminado":
+        return False
+    changed = False
+    for step in reversed(steps):
+        if step is previous:
+            return changed
+        changed |= step["status"] == "verificada en disco" and step.get("workspace_changed") is True
+    return False
 
 
 def historical_reference(text):

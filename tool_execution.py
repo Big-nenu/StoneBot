@@ -119,6 +119,7 @@ class Receipt:
     start_confirmed: bool = False
     registered_start: bool = False
     exit_code: int | None = None
+    repeat_of: str | None = None
     recovery: str | None = None
 
     def metadata(self):
@@ -192,6 +193,7 @@ class CallLedger:
                        or result.status in {"verificada en disco", "confirmada por StoneWave"}) else "operacion")
         if evidence.get("procedencia") == "supervisor de Windows":
             entry.run_id = evidence.get("id")
+            entry.repeat_of = step.get("repeticion_de") if step else None
             entry.process_state = evidence.get("estado")
             entry.start_confirmed = evidence.get("inicio_confirmado") is True
             entry.exit_code = evidence.get("codigo")
@@ -213,7 +215,13 @@ class CallLedger:
                         witness.state in {VERIFIED, "salida_no_cero", "terminada_sin_codigo", "cancelada"})
         if not (confirmed_effect or complete_observation or terminal_run):
             return
+        repeat_of = None
+        if witness.run_id and witness.process_state == "terminado" and witness.exit_code == 0:
+            repeat_of = witness.repeat_of or next((entry.repeat_of for entry in self.entries[:witness.number - 1]
+                                                  if entry.run_id == witness.run_id and entry.repeat_of), None)
         for earlier in self.entries[:witness.number - 1]:
+            if repeat_of and earlier.run_id == repeat_of and earlier.state == "salida_no_cero":
+                earlier.recovered_by = witness.number
             if earlier.recovered_by or earlier.state not in RECOVERABLE:
                 continue
             equivalent = (earlier.key is not None and earlier.key == witness.key and earlier.kind == witness.kind

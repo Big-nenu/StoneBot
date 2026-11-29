@@ -963,6 +963,8 @@ class Worker:
         except (OSError, ValueError, IsolationError):
             return ToolResult("No pude confirmar la escritura. Comprueba el archivo antes de repetirla.",
                               reuse=False, status="sin confirmar")
+        if self.workspace is not None:
+            journal.state["steps"][-1]["workspace_changed"] = original != updated
         return ToolResult(f"Archivo guardado y verificado en {path}.", reuse=False, status="verificada en disco")
 
     async def refresh_project_file_reads(self):
@@ -2753,7 +2755,8 @@ class Worker:
                 nonlocal registered_read_started
                 self.private_read = True
                 self.used_external_source = True
-                fields = {key: value for key, value in arguments.items() if key != "espera_ms"}
+                fields = {key: value for key, value in arguments.items()
+                          if key not in {"espera_ms", process_tools.REPEAT_AFTER_EDIT}}
                 result = await process_tools.execute(name, fields, journal, self.confirm_external, self.check_pause,
                                                      wait_ms=arguments["espera_ms"], remaining=self.budget.remaining)
                 if name == process_tools.QUERY and result.status == "registro comprobado":
@@ -2836,14 +2839,19 @@ class Worker:
             def prepare_call(name, arguments):
                 if name not in process_tools.INTERFACE:
                     return name, arguments
+                repeat = arguments.get(process_tools.REPEAT_AFTER_EDIT, False)
+                if repeat and self.workspace is None:
+                    return name, ToolResult("La repetición tras editar requiere una carpeta de trabajo explícita.",
+                                            reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
                 try:
-                    action, fields, wait = process_tools.translate(name, arguments, self.file_project)
+                    command = {key: value for key, value in arguments.items() if key != process_tools.REPEAT_AFTER_EDIT}
+                    action, fields, wait = process_tools.translate(name, command, self.file_project)
                     if action == process_tools.START and self.workspace is not None:
                         workspace_path(self.workspace, fields["cwd"])
                 except (OSError, ValueError, RuntimeError) as exc:
                     detail = str(exc) if type(exc) is ValueError else "El programa o directorio no es accesible."
                     return name, ToolResult(detail, reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
-                return action, {**fields, "espera_ms": wait}
+                return action, {**fields, "espera_ms": wait, **({process_tools.REPEAT_AFTER_EDIT: True} if repeat else {})}
 
             def before_call(name, arguments, remaining):
                 nonlocal uncertain_effect
@@ -2870,6 +2878,7 @@ class Worker:
                                       reuse=False, status="sin ejecutar", code="EFECTO_SIN_CONFIRMAR")
                 if not journal:
                     return None
+                repeat = False
                 if name in PROCESS_NAMES:
                     if name == process_tools.CANCEL and not catalog.permits(process_tools.EXECUTE):
                         return ToolResult("Este turno permite consultar ejecuciones. La cancelación no está disponible en este alcance.",
@@ -2878,24 +2887,40 @@ class Worker:
                         return ToolResult("Consulta las ejecuciones pendientes por ID antes de iniciar otro proceso: " +
                                           ", ".join(sorted(pending_runs)), reuse=False, status="sin ejecutar",
                                           code="EFECTO_YA_REGISTRADO")
-                    arguments = {key: value for key, value in arguments.items() if key != "espera_ms"}
+                    repeat = name == process_tools.START and arguments.get(process_tools.REPEAT_AFTER_EDIT, False)
+                    arguments = {key: value for key, value in arguments.items()
+                                 if key not in {"espera_ms", process_tools.REPEAT_AFTER_EDIT}}
                     limit_tools(process_scope)
                 elif name == native_files.EDIT.function.name:
                     limit_tools(private_scope)
                 elif name == local_skills.LOAD_SKILL:
                     limit_tools(skill_scope)
-                if not read and (previous := journal.repeated_effect(name, arguments)):
+                previous = journal.repeated_effect(name, arguments) if not read else None
+                if repeat and (not previous or not process_tools.repeat_after_workspace_edit(journal, previous)):
+                    return ToolResult("Solo se puede repetir un comando terminado en este turno tras verificar una edición posterior.",
+                                      reuse=False, status="sin ejecutar", code="EFECTO_YA_REGISTRADO")
+                if previous and not repeat:
                     if previous["status"] == "sin confirmar":
                         uncertain_effect = True
                         limit_to_verification()
                     prior_id = f" Consulta el ID {previous['run_id']}." if previous.get("run_id") else ""
-                    return ToolResult(f"Acción omitida para evitar duplicados. Estado guardado: {previous['status']}." + prior_id,
+                    repeat_hint = (" Para volver a ejecutar el comando tras la edición verificada, usa repetir_tras_editar=true."
+                                   if self.workspace is not None and name == process_tools.START
+                                   and process_tools.repeat_after_workspace_edit(journal, previous) else "")
+                    return ToolResult(f"Acción omitida para evitar duplicados. Estado guardado: {previous['status']}."
+                                      + prior_id + repeat_hint,
                                       reuse=False, status="sin ejecutar", code="EFECTO_YA_REGISTRADO")
                 if ((name in registered_reads and registered_reads[name].private) or name in activity_tools
                         or name in PROCESS_NAMES or name == native_files.EDIT.function.name):
                     journal.state["protected"] = True
                     journal.state["activity_read" if name in activity_tools else "file_read"] = True
-                return journal.start(name, arguments, not read, remaining)
+                step = journal.start(name, arguments, not read, remaining)
+                if repeat:
+                    step["repeticion_de"] = previous["run_id"]
+                    self.events.activity("El comando ya terminó y hubo una edición. Solicitando permiso para repetirlo…")
+                    if self.trace:
+                        self.trace("repeticion_tras_editar", herramienta=name, ejecucion_anterior=previous["run_id"])
+                return step
 
             def after_tool(name, result):
                 nonlocal uncertain_effect

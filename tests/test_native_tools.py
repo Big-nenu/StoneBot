@@ -262,15 +262,23 @@ def test_workspace_after_edit(root, pool):
     workspace = root / "proyecto"
     workspace.mkdir()
     program = workspace / "prueba.py"
-    program.write_text('print("antes")\n', encoding="utf-8")
+    failure = 'print("antes")\nraise SystemExit(1)'
+    program.write_text(failure + "\n", encoding="utf-8")
+    command = {"programa": sys.executable, "argumentos": ["-B", str(program)], "espera_ms": 2000}
     worker, events, model = run(root, pool, "Lee, corrige y ejecuta la prueba del proyecto.",
+        call("ejecutar_proceso", **command),
+        call("ejecutar_proceso", **command, repetir_tras_editar=True),
         call("read_local_text", path=str(program)),
-        call("edit_local_text", path=str(program), action="replace", old_text='print("antes")', text='print("SB-WORKSPACE-OK")'),
-        call("ejecutar_proceso", programa=sys.executable, argumentos=["-B", str(program)], espera_ms=2000),
+        call("edit_local_text", path=str(program), action="replace", old_text=failure, text='print("SB-WORKSPACE-OK")'),
+        call("ejecutar_proceso", **command, repetir_tras_editar=True),
         reply("La prueba terminó."), workspace=workspace)
-    assert "ejecutar_proceso" in model.requests[2]["tools"]
+    assert "ejecutar_proceso" in model.requests[4]["tools"]
     assert "SB-WORKSPACE-OK" in events.result.text, (events.result, worker.execution.state["steps"])
-    assert worker.execution.state["steps"][-1]["arguments"]["cwd"] == str(workspace)
+    launches = [step for step in worker.execution.state["steps"] if step["tool"] == "iniciar_proceso"]
+    assert [json.loads(step["result"])["codigo"] for step in launches] == [1, 0]
+    assert launches[0]["arguments"] == launches[1]["arguments"] and launches[1]["arguments"]["cwd"] == str(workspace)
+    assert launches[1]["repeticion_de"] == launches[0]["run_id"]
+    assert events.select("mcp_confirmation").count(("mcp_confirmation", "iniciar_proceso")) == 2
 
     outside = root / "fuera.txt"
     outside.write_text("Fuera del proyecto", encoding="utf-8")
