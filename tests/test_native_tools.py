@@ -17,6 +17,7 @@ from engine_harness import FakeModel, call, reply, run_turn
 from local_files import FileSettings
 from mcp_pool import McpPool
 from turn_worker import Worker
+from workspace_git import MergeConflict
 import native_web
 import process_tools
 
@@ -305,6 +306,19 @@ def test_workspace_after_edit(root, pool):
     assert not events.select("mcp_confirmation")
 
 
+def test_workspace_integration_conflict(root, pool):
+    workspace = root / "proyecto-con-conflicto"
+    workspace.mkdir()
+    delivery = "refs/stonebot/entregas/" + "1" * 40
+    conflict = MergeConflict("Las ediciones de price.py se solapan con cambios previos.")
+    with patch("turn_worker.workspace_git.prepare_integration", side_effect=conflict):
+        _, events, _ = run(root, pool, f"Integra {delivery} en la rama nueva revision.",
+            call("integrate_workspace_delivery", delivery=delivery, branch="revision"),
+            reply("No pude completar la operación."), workspace=workspace)
+    assert "price.py" in events.result.text and "rama `revision` quedó sin crear" in events.result.text, events.result
+    assert not events.select("mcp_confirmation")
+
+
 def test_powershell(root):
     action, command, wait = process_tools.translate(process_tools.EXECUTE,
         {"programa": "powershell", "argumentos": ["-NoProfile", "-NonInteractive", "-Command", "Write-Output 'SB-NATIVE-OK'"],
@@ -341,6 +355,8 @@ if __name__ == "__main__":
             print("PASS entrega separada desde la salida de un proceso real")
             test_workspace_after_edit(root, pool)
             print("PASS lectura, edición y ejecución en la carpeta elegida y rechazo fuera de ella")
+            test_workspace_integration_conflict(root, pool)
+            print("PASS conflicto de integración comunicado en el cierre")
             test_powershell(root)
             print("PASS PowerShell real con alias y directorio por defecto")
     finally:

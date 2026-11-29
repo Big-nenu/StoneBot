@@ -91,6 +91,14 @@ def test_confirmation_variants(root):
     request = {"operation": "prueba"}
     confirm(request, io.StringIO("sí\n"), io.StringIO())
     assert request["approved"] is False and request["remember"] is False
+    request = {"server": "Git local", "tool": "Integrar entrega en rama nueva", "local": True,
+               "arguments": {"Rama nueva": "revision", "Archivos": ["price.py"],
+                             "Diff": f"--- a/price.py\n+++ b/price.py\n+total = 20\n+token={SECRET}\n"}}
+    output = io.StringIO()
+    confirm(request, Terminal("s\n"), output)
+    preview = output.getvalue()
+    assert request["approved"] is True and "Rama nueva: revision\n" in preview
+    assert "\n+++ b/price.py\n+total = 20\n" in preview and SECRET not in preview
 
 
 def test_permissions_and_trace(root):

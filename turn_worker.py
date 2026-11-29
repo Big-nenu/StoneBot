@@ -247,8 +247,10 @@ class Worker:
                                             recovered=recovered)
             if self.workspace is not None:
                 deliveries = [step["result"] for step in steps
-                              if step["tool"] == workspace_git.PREPARE_COMMIT.function.name
-                              and step["status"] == "verificada en disco" and step.get("result")]
+                              if step["tool"] in workspace_git.DELIVERY_NAMES
+                              and (step["status"] == "verificada en disco"
+                                   or step.get("evidence", {}).get("estado") == "conflicto")
+                              and step.get("result") and step["result"] not in text]
                 text = "\n\n".join(part for part in (text, verified_edit_report(steps), *deliveries) if part)
             text = self.private_answer(text)
             outcome = (replace(outcome, partial_text=text) if outcome.kind == "cancelled"
@@ -1410,7 +1412,9 @@ class Worker:
                             "Para explicar tus cambios, usa el diff verificado que devuelve edit_local_text. "
                             "El resultado de git diff describe el estado del repositorio y puede incluir cambios previos. "
                             "StoneBot mostrará las salidas verificadas. Resume los cambios con tus palabras. "
-                            "Si el usuario pide preparar un commit de tus ediciones, usa prepare_workspace_commit.")
+                            "Si el usuario pide preparar un commit de tus ediciones, usa prepare_workspace_commit. "
+                            "Si pide integrar una entrega en una rama nueva, usa integrate_workspace_delivery "
+                            "con la referencia y el nombre indicados. Si falta alguno, pregúntalo.")
             if workspace:
                 context += ("\nÁmbito local del proyecto. La carpeta conserva sus permisos. Verifica el estado anterior "
                             "si el encargo lo pide. Datos: " + json.dumps(workspace, ensure_ascii=False))
@@ -1954,9 +1958,9 @@ class Worker:
             if self.task is not None:
                 restricted_specs.append(REPORT)
 
-            commit_tool = workspace_git.PREPARE_COMMIT.function.name if self.workspace is not None and native_edit else None
-            if commit_tool:
-                specs.append(workspace_git.PREPARE_COMMIT)
+            delivery_tools = workspace_git.DELIVERY_NAMES if self.workspace is not None and native_edit else set()
+            if delivery_tools:
+                specs.extend(workspace_git.DELIVERY_TOOLS)
             catalog = build_turn_catalog(specs, local_aliases, external=external, memory_tools=memory_tools)
             local_reads = {item.function.name for item in restricted_specs} | {RECALL.function.name}
             if general_local:
@@ -1967,8 +1971,7 @@ class Worker:
             private_scope = local_reads | ({LOCAL_MARKDOWN.function.name} if local_markdown else set())
             if native_edit:
                 private_scope.add(native_files.EDIT.function.name)
-            if commit_tool:
-                private_scope.add(commit_tool)
+            private_scope.update(delivery_tools)
             if ordinary_turn and not self.ai.cloud and not external_requested and EXPERIENCES_TOOL in specs:
                 private_scope.add(query_experiences.__name__)
             if self.workspace is not None:
@@ -2852,6 +2855,39 @@ class Worker:
                                   f"Archivos incluidos: {', '.join(file.relative for file in plan.files)}.",
                                   reuse=False, status="verificada en disco")
 
+            async def execute_workspace_integration(name, arguments):
+                if any(step["tool"] == name and step["status"] != "sin ejecutar"
+                       for step in journal.state["steps"][:-1]):
+                    return ToolResult("Ya se intentó registrar una integración en este encargo.", reuse=False,
+                                      status="sin ejecutar", code="EFECTO_YA_REGISTRADO")
+                if LocalFiles(load_file_settings()).mode("read") not in {"allow", "ask"}:
+                    return ToolResult("La política de archivos locales impide revisar la entrega.", reuse=False,
+                                      status="sin ejecutar", code="OPERACION_DENEGADA")
+                try:
+                    plan = await asyncio.to_thread(workspace_git.prepare_integration, self.workspace,
+                                                   arguments["delivery"], arguments["branch"], arguments.get("base"))
+                except workspace_git.MergeConflict as exc:
+                    branch = arguments["branch"]
+                    return ToolResult(f"{exc} La rama `{branch}` quedó sin crear.", reuse=False, status="sin ejecutar",
+                                      code="CONFLICTO_GIT", evidence={"procedencia": "Git local", "estado": "conflicto"})
+                except (OSError, ValueError, IsolationError) as exc:
+                    return ToolResult(str(exc), reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
+                if not await self.confirm_external("Git local", "Integrar entrega en rama nueva", plan.preview(), local=True):
+                    return ToolResult("La integración quedó pendiente de autorización.", reuse=False,
+                                      status="sin ejecutar", code="OPERACION_DENEGADA")
+                self.check_pause()
+                if LocalFiles(load_file_settings()).mode("read") not in {"allow", "ask"}:
+                    return ToolResult("Cambió la política de archivos locales.", reuse=False,
+                                      status="sin ejecutar", code="OPERACION_DENEGADA")
+                journal.dispatched()
+                try:
+                    commit = await asyncio.to_thread(workspace_git.register_integration, plan)
+                except (OSError, ValueError, IsolationError) as exc:
+                    return ToolResult(f"No pude confirmar la integración de Git. {exc}", reuse=False, status="sin confirmar")
+                return ToolResult(f"Rama local `{plan.branch_ref}` verificada en el commit `{commit}`. "
+                                  f"Archivos integrados: {', '.join(file.relative for file in plan.commit.files)}.",
+                                  reuse=False, status="verificada en disco")
+
             async def execute_discovery(name, arguments):
                 self.used_external_source = True
                 boundary = catalog.boundary
@@ -2871,8 +2907,9 @@ class Worker:
             catalog.register(memory_tools, execute_memory)
             if native_edit:
                 catalog.register([native_files.EDIT.function.name], execute_native_edit)
-            if commit_tool:
-                catalog.register([commit_tool], execute_workspace_commit)
+            if delivery_tools:
+                catalog.register([workspace_git.PREPARE_COMMIT.function.name], execute_workspace_commit)
+                catalog.register([workspace_git.INTEGRATE_DELIVERY.function.name], execute_workspace_integration)
             if general_local:
                 catalog.register([native_math.CALCULATE.function.name], native_math.calculate)
             catalog.register(web_names, execute_native_web)
@@ -2961,7 +2998,7 @@ class Worker:
                                       + prior_id + repeat_hint,
                                       reuse=False, status="sin ejecutar", code="EFECTO_YA_REGISTRADO")
                 if ((name in registered_reads and registered_reads[name].private) or name in activity_tools
-                        or name in PROCESS_NAMES or name == native_files.EDIT.function.name):
+                        or name in PROCESS_NAMES or name in delivery_tools or name == native_files.EDIT.function.name):
                     journal.state["protected"] = True
                     journal.state["activity_read" if name in activity_tools else "file_read"] = True
                 step = journal.start(name, arguments, not read, remaining)
@@ -2976,7 +3013,8 @@ class Worker:
                 nonlocal uncertain_effect
                 if self.operation_denied:
                     limit_after_denial()
-                if (name in PROCESS_NAMES or name in memory_tools or name in {native_files.EDIT.function.name, commit_tool}) and isinstance(result, ToolResult):
+                if (name in PROCESS_NAMES or name in memory_tools or name in delivery_tools
+                    or name == native_files.EDIT.function.name) and isinstance(result, ToolResult):
                     uncertain_effect |= result.status == "sin confirmar" and name != process_tools.QUERY
                 if uncertain_effect:
                     limit_to_verification()

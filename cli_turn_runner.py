@@ -151,7 +151,16 @@ def confirm(request, stdin, stderr):
     secrets = tuple(sorted({v for k, v in os.environ.items() if v and (SECRET_KEY.search(k) or k.startswith("STONEBOT_MCP_"))}, key=len, reverse=True))
     label = request.get("tool") or request.get("operation") or "Operación"
     info = permission_details({"operación": label, "servidor": request.get("server"), "argumentos": arguments}, secrets)
-    print(json.dumps(info, ensure_ascii=True, indent=2), file=stderr)
+    if request.get("local") and info["servidor"] == "Git local" and "Diff" in info["argumentos"]:
+        print(terminal_text(info["operación"]), file=stderr)
+        for key, value in info["argumentos"].items():
+            if key == "Diff":
+                continue
+            detail = ", ".join(value) if isinstance(value, list) else value
+            print(terminal_text(f"{key}: {detail}"), file=stderr)
+        print(terminal_text(info["argumentos"]["Diff"]), file=stderr)
+    else:
+        print(json.dumps(info, ensure_ascii=True, indent=2), file=stderr)
     print("¿Permitir una vez? [s/N]", file=stderr, flush=True)
     request["approved"] = stdin.readline().strip().casefold() in {"s", "sí", "si", "y", "yes"}
 
