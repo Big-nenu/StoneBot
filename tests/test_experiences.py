@@ -101,7 +101,7 @@ def demo(root, stage, *, live=False):
             if stage == "registrar":
                 if not live:
                     assert "devolvió" in send("Prueba el servidor demo con echo.")
-                    assert "inválidos" in send("/aprender Haz una llamada inválida a demo echo.")
+                    assert "los argumentos no eran válidos" in send("/aprender Haz una llamada inválida a demo echo.")
                     assert not db.exists()
                 result = send(f"/aprender Usa la herramienta MCP echo del servidor demo con el texto exacto {payload}. "
                               "Explica el resultado y qué queda sin comprobar.")

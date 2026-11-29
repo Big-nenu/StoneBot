@@ -1,0 +1,337 @@
+{
+ "aprender": {
+  "rondas": [
+   {
+    "directivas": [],
+    "herramientas": [
+     "query_experiences",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "enlace_web": {
+  "rondas": [
+   {
+    "directivas": [],
+    "herramientas": [
+     "web_fetch",
+     "calculate",
+     "read_local_text"
+    ]
+   }
+  ]
+ },
+ "fuente_archivos": {
+  "rondas": [
+   {
+    "directivas": [],
+    "herramientas": [
+     "query_experiences",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "fuente_mcp": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "fuente_memoria": {
+  "rondas": [
+   {
+    "directivas": [
+     "memoria"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "inspect_local_files",
+     "rank_local_files",
+     "recent_notes",
+     "dream_activity"
+    ]
+   }
+  ]
+ },
+ "fuente_web": {
+  "rondas": [
+   {
+    "directivas": [],
+    "herramientas": [
+     "query_experiences",
+     "web_fetch",
+     "web_search"
+    ]
+   }
+  ]
+ },
+ "lectura_local_mcp": {
+  "rondas": []
+ },
+ "local_carpeta_de_trabajo": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "calculate",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "local_con_skills": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "load_skill",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "local_lectura_privada_previa": {
+  "rondas": [
+   {
+    "directivas": [
+     "elegir_fuente"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "elegir_fuente",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "local_proyecto_con_carpeta": {
+  "rondas": [
+   {
+    "directivas": [
+     "elegir_fuente"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "elegir_fuente",
+     "read_project_file",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "local_simple": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "local_simple_con_memoria": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "read_local_text",
+     "search_stonewave_memory",
+     "inspect_local_files",
+     "rank_local_files",
+     "recent_notes",
+     "dream_activity",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "local_sin_descubrimiento": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "local_sin_pool": {
+  "rondas": [
+   {
+    "directivas": [
+     "elegir_fuente"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "elegir_fuente",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "local_sin_verificar": {
+  "rondas": [
+   {
+    "directivas": [
+     "elegir_fuente"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "elegir_fuente",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ },
+ "mcp_nombrado": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "nube": {
+  "rondas": [
+   {
+    "directivas": [
+     "elegir_fuente"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "elegir_fuente"
+    ]
+   }
+  ]
+ },
+ "peticion_memoria": {
+  "rondas": [
+   {
+    "directivas": [
+     "memoria"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "inspect_local_files",
+     "rank_local_files",
+     "recent_notes",
+     "dream_activity"
+    ]
+   }
+  ]
+ },
+ "peticion_memoria_nube": {
+  "rondas": [
+   {
+    "directivas": [
+     "memoria",
+     "memoria_desactivada"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "recent_notes",
+     "dream_activity"
+    ]
+   }
+  ]
+ },
+ "tras_cargar_skill": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "load_skill",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files",
+     "mcp_sierra_consultar_#"
+    ]
+   },
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "calculate",
+     "load_skill",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files"
+    ]
+   }
+  ]
+ }
+}

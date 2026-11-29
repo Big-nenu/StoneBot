@@ -21,6 +21,7 @@ import managed_process
 import ollama
 from chat_execution import ChatContext, RECALL, RESUME
 from mcp_pool import McpPool, mcp_trace_state
+from turn_route import RouteFacts, can_start_task as route_can_start_task, decide as decide_route, discover_mcp as route_discover_mcp
 from mcp_visibility import DISCOVER as DISCOVER_MCP, McpVisibility, manifest as mcp_manifest, public_name
 from operational_context import (HISTORY_CHARS, OllamaContext, local_environment_prompt,
                                  observed_context, ollama_metadata, positive_int)
@@ -1512,21 +1513,6 @@ class Worker:
             web_link = requested_web_link(messages)
         if web_link == "":
             return "¿Qué enlace quieres que abra? Pásamelo para consultar la página correcta."
-        web_tools_only = bool(web_link) or source == "web"
-        explicit_memory = ordinary_turn and requests_memory(user_text)
-        ordinary_local = (ordinary_turn and source is None and not self.ai.cloud
-                          and isinstance(self.pool, McpPool)
-                          and (self.workspace is not None or not (local_read or explicit_memory or uses_mcp(user_text)))
-                          and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
-                          and not (self.private_read or self.read_sw_activity)
-                          and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
-                          and await self.verify_local_ollama())
-        general_local = ordinary_local and not web_tools_only
-        task_files = self.task is not None and not uses_mcp(self.task["objective"])
-        offer_local_files = not self.ai.cloud and (attachment_context or task_files or (
-            ordinary_turn and not web_tools_only and source in (None, "memoria", "archivos")
-            and (self.workspace is not None or not uses_mcp(user_text))
-        ))
         if task_input is not None:
             current, latest, folder = task_input
         pending = set()
@@ -1554,16 +1540,25 @@ class Worker:
         specs = [REPORT] if self.task is not None else [EXPERIENCES_TOOL]
         if save_request or attachment_context:
             specs = []
-        external_requested = self.workspace is None and (bool(web_link) or self.task is not None or learn or
-                              bool(save_request and "markdown" in pending and save_request["target"]) or
-                              local_read or source in ("web", "mcp") or
-                              (ordinary_turn and source is None and not general_local and requests_external_tools(messages)))
+        route_facts = RouteFacts(
+            ordinary_turn=ordinary_turn, source=source, workspace=self.workspace is not None, cloud=self.ai.cloud,
+            mcp_pool=isinstance(self.pool, McpPool),
+            project_scoped=bool(self.project and (self.project.get("folder") or self.project.get("continuity"))),
+            private_state=bool(self.private_read or self.read_sw_activity),
+            protected_resume=bool(self.execution and self.execution.resumed and self.execution.state.get("protected")),
+            local_read=bool(local_read), web_link=bool(web_link), mentions_mcp=bool(uses_mcp(user_text)),
+            asks_memory=bool(requests_memory(user_text)), asks_external_tools=bool(requests_external_tools(messages)),
+            has_task=self.task is not None,
+            task_mentions_mcp=self.task is not None and bool(uses_mcp(self.task["objective"])),
+            learn=bool(learn), attachment_context=bool(attachment_context),
+            save_markdown_target=bool(save_request and "markdown" in pending and save_request["target"]),
+            discovery_setting=os.getenv("STONEBOT_DISCOVER_MCP"))
+        route = await decide_route(route_facts, self.verify_local_ollama)
+        web_tools_only, ordinary_local, general_local = route.web_tools_only, route.ordinary_local, route.general_local
+        offer_local_files, external_requested = route.offer_local_files, route.external_requested
+        memory_requested, can_select_source = route.memory_requested, route.can_select_source
         if ordinary_turn and external_requested:
             self.used_external_source = True
-        memory_requested = self.workspace is None and ordinary_turn and not external_requested and (
-            source == "memoria" or bool(messages and requests_memory(messages[-1]["content"])))
-        can_select_source = (self.workspace is None and ordinary_turn and source is None and not general_local
-                             and not external_requested and not memory_requested)
         if can_select_source:
             specs.append(SELECT_SOURCE)
         saved_project_reads = self.task is not None and "project_read_project_id" in self.task
@@ -1573,6 +1568,7 @@ class Worker:
                          and await self.verify_local_ollama())
         if self.task and self.task.get("local_inventory_reads"):
             external_requested = False
+            route = route.with_external(False)
         if saved_project_reads:
             if not local_project or self.task["project_read_project_id"] != self.project["id"]:
                 return self.task_reply("paused", "Reanuda estas lecturas en el mismo proyecto con un modelo de Ollama local.")
@@ -1580,6 +1576,7 @@ class Worker:
             await self.refresh_project_file_reads()
             messages = [local_file_placeholder(message) for message in messages]
             external_requested = False
+            route = route.with_external(False)
         elif local_project and self.task is not None:
             messages = [local_file_placeholder(message) for message in messages]
         memory_tools = {}
@@ -1615,8 +1612,7 @@ class Worker:
                 messages[0] = {**messages[0], "content": messages[0]["content"] + "\n" + instruction}
             else:
                 messages = [{"role": "system", "content": instruction}, *messages]
-        can_start_task = (ordinary_turn and not web_tools_only and not local_read
-                          and external_requested and self.save_task is not None)
+        can_start_task = route_can_start_task(route_facts, route, self.save_task is not None)
         if can_start_task:
             specs.append(START_TASK)
             messages[0] = {**messages[0], "content": messages[0]["content"] + (
@@ -1631,14 +1627,7 @@ class Worker:
         skill_spec = Tool.model_validate(local_skills.tool_spec(skills)) if skills and not save_request else None
         used_mcp = False
         active_servers = False
-        discovery_setting = os.getenv("STONEBOT_DISCOVER_MCP")
-        discover_mcp = (self.workspace is None and ordinary_turn
-                        and (discovery_setting == "1" or (general_local and discovery_setting != "0"))
-                        and not self.ai.cloud and not self.private_read and not self.read_sw_activity
-                        and not local_read and not web_tools_only and not memory_requested
-                        and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
-                        and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
-                        and source in (None, "mcp") and isinstance(self.pool, McpPool))
+        discover_mcp = route_discover_mcp(route_facts, route)
         try:
             configured = load_servers() if self.workspace is None and (external_requested or discover_mcp or self.trace) else {}
         except (ValueError, OSError, RuntimeError):

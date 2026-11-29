@@ -22,7 +22,7 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 | Plan | Nombre | Estado |
 |---|---|---|
 | 0 | Orientación y línea base | [x] Hecho (29 nov 2026). Línea base: 39/41 suites; 2 regresiones respecto a `main`. |
-| 1 | Red de seguridad y registro único de capacidades | [ ] |
+| 1 | Red de seguridad y registro único de capacidades | [x] Hecho (29 nov 2026): regresiones corregidas, instantánea del catálogo y `turn_route.py`. El registro de herramientas queda pendiente. |
 | 2 | Privacidad como permiso, no como poda | [ ] |
 | 3 | Contexto personal al inicio del turno | [ ] |
 | 4 | Presupuesto por progreso y «continuar» | [ ] |
@@ -63,6 +63,13 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 **Criterio de cierre:** las pruebas de caracterización pasan antes y después. `chat_with_tools` es más corta. Todas las suites siguen verdes.
 
 ---
+
+**Resultado (29 nov 2026)**
+- Las dos regresiones se corrigieron. `test_tasks`: con el chat local abierto, `iniciar_tarea` dejó de ofrecerse y ahora se ofrece. `test_experiences`: la prueba esperaba un texto que la simplificación de `76f8745` ya había cambiado; se actualizó el texto esperado.
+- `tests/test_catalog_snapshot.py` + `tests/snapshots/catalogo.json`: 21 escenarios con las herramientas y directivas que ve el modelo en cada ronda. Para aceptar un cambio deliberado: `STONEBOT_UPDATE_SNAPSHOT=1 python tests/test_catalog_snapshot.py` y revisar el diff.
+- `turn_route.py`: las decisiones de qué familias de capacidades entran en un turno (`general_local`, `external_requested`, `memory_requested`, `can_select_source`, `can_start_task`, `discover_mcp`…) salieron de `chat_with_tools` y son una función pura sobre hechos. `tests/test_turn_route.py` las prueba en tabla. El catálogo ofrecido no cambió (la instantánea es idéntica).
+- **No se hizo** el registro de herramientas (`capabilities.py`). Las herramientas todavía se arman dentro de `chat_with_tools`. Se retoma solo si el Plan 2 lo necesita.
+- Hallazgo confirmado por la instantánea: tras `load_skill`, el modelo pierde `web_fetch`, `web_search`, `descubrir_mcp`, `iniciar_tarea` y los alias MCP (pasa de 11 a 5 herramientas). Es lo que ataca el Plan 2.
 
 ## Plan 2 · Privacidad como permiso, no como poda
 

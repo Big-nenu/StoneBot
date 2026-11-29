@@ -29,6 +29,7 @@ Antes de proponer algo nuevo, busca aquí y en el código. Si existe, extiéndel
 | Memoria StoneWave por MCP y guardado automático de recuerdos | `stonewave_memory.py`, `automatic_memory.py` | `tests/test_stonewave_memory.py`, `tests/test_automatic_memory.py` |
 | Tareas reanudables de solo lectura | `tasks.py` | `tests/test_tasks.py`, `tests/test_task_coverage.py` |
 | Contexto del equipo en el prompt (sistema, fecha, rutas, shells) | `operational_context.py` | `tests/test_operational_context.py` |
+| Decisión de qué familias de capacidades entran en el turno (función pura) | `turn_route.py` | `tests/test_turn_route.py`, `tests/test_catalog_snapshot.py` |
 
 Evaluación del agente cerrada (paso 5.8): [docs/27-cierre-paso-5.8.md](27-cierre-paso-5.8.md). La continuidad, la recuperación, la reanudación y la verificación de operaciones ya se trabajaron y evaluaron.
 
@@ -81,7 +82,7 @@ Medida el 29 de noviembre de 2026 sobre `b8efecc`, con Python 3.14.10, `QT_QPA_P
 | `tests/test_tasks.py` | `TypeError: 'NoneType' object is not subscriptable` (línea ~281) | `e3cb727` «Ofrece capacidades locales y MCP sin selección previa de fuente» |
 | `tests/test_experiences.py` | `assert "inválidos" in send("/aprender …")` (línea 104) | `76f8745` «Simplifica el cierre conversacional sin retirar las garantías de ejecución» |
 
-Son regresiones del trabajo posterior a la consolidación, no del Plan 0 (que solo toca documentación). Se tratan al inicio del Plan 1: decidir si el código perdió el comportamiento o si la prueba quedó obsoleta.
+Eran regresiones del trabajo posterior a la consolidación. Se corrigieron en el Plan 1. **Estado actual: 43 de 43 suites pasan** (incluye `test_catalog_snapshot.py` y `test_turn_route.py`).
 
 ## Archivos de la raíz que no son código vigente
 
