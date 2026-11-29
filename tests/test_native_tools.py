@@ -126,6 +126,32 @@ def test_completion_boundary(root, pool):
     assert len(model.requests) == 1 and "Hola" in events.result.text
 
 
+def test_save_after_draft_without_mcp(root, pool):
+    first, second = root / "primero.txt", root / "segundo.txt"
+    first.write_text("Cantidad: 18", encoding="utf-8")
+    second.write_text("Cantidad: 13", encoding="utf-8")
+    for approve in (True, False):
+        target = root / f"resumen-{approve}.md"
+        with patch.dict(os.environ, {"STONEBOT_DISCOVER_MCP": "0"}):
+            worker, _, model = run(root, pool, f'Compara "{first}" y "{second}" y guarda el resumen en "{target}".',
+                call("read_local_text", path=str(first)),
+                call("read_local_text", path=str(second)),
+                reply("La diferencia es de 5 unidades. Falta guardar el resumen."),
+                call("calculate", operation="subtract", left=18, right=13),
+                call("edit_local_text", path=str(target), action="create", text="Diferencia: 5"),
+                reply("El resumen quedó guardado." if approve else "El guardado quedó pendiente."), approve=approve)
+        review = model.requests[3]
+        assert "Revisión interna del cierre" in review["messages"][0]["content"]
+        assert {"calculate", "edit_local_text"} <= set(review["tools"])
+        assert any(isinstance(message, dict) and message.get("role") == "tool"
+                   and "subtract(18, 13) = 5" in message["content"] for message in model.requests[4]["messages"])
+        assert not {"web_search", "ejecutar_proceso", "descubrir_mcp"}.intersection(review["tools"])
+        assert target.exists() == approve
+        assert worker.execution.state["steps"][-1]["status"] == ("verificada en disco" if approve else "sin ejecutar")
+        if approve:
+            assert target.read_text(encoding="utf-8") == "Diferencia: 5"
+
+
 def test_powershell(root):
     action, command, wait = process_tools.translate(process_tools.EXECUTE,
         {"programa": "powershell", "argumentos": ["-NoProfile", "-NonInteractive", "-Command", "Write-Output 'SB-NATIVE-OK'"],
@@ -149,7 +175,9 @@ if __name__ == "__main__":
             test_web(root, pool)
             print("PASS web, consentimiento y aislamiento privado (red simulada)")
             test_completion_boundary(root, pool)
-            print("PASS revisión acotada sin escrituras ni rondas extra en saludos")
+            print("PASS revisión web sin escrituras y saludos sin rondas extra")
+            test_save_after_draft_without_mcp(root, pool)
+            print("PASS lectura y guardado confirmado tras un borrador con MCP desactivado")
             test_powershell(root)
             print("PASS PowerShell real con alias y directorio por defecto")
     finally:

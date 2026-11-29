@@ -1,6 +1,7 @@
 """Arma el catálogo inicial del turno a partir de las capacidades aplicables."""
 
 import native_files
+from native_math import CALCULATE
 import native_web
 import process_tools
 from mcp_permissions import safe_read
@@ -15,6 +16,7 @@ def native_tools(*, general_local, selected_web, exact_web, edit, read_text, rea
     specs = list(web_specs)
     reads = {}
     if general_local:
+        specs.append(CALCULATE)
         reads[native_files.READ.function.name] = ReadTool(native_files.READ, read_text)
     if edit:
         specs.append(native_files.EDIT)

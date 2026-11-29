@@ -94,6 +94,9 @@ async def test_shared_worker():
             with patch.dict("os.environ", {"STONEBOT_DISCOVER_MCP": "0"}):
                 assert await worker.chat_with_tools(client, list(MESSAGES), {}) == "Directo."
             assert DISCOVER not in client.chat.await_args.kwargs["tools"]
+            disabled_names = {tool.function.name for tool in client.chat.await_args.kwargs["tools"]}
+            assert {"read_local_text", "web_search"} <= disabled_names
+            assert not any(name.startswith("mcp_") for name in disabled_names)
 
             for settings in (AISettings("ollama", "no-verificado"), AISettings("openrouter", "simulado")):
                 worker = Worker([], pool=pool, ai=settings)
