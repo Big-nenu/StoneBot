@@ -1,5 +1,12 @@
 # Instrucciones de Codex para StoneBot
 
+## Antes de empezar
+
+- Lee [docs/00-estado-actual.md](docs/00-estado-actual.md) y [docs/30-plan-de-mejora.md](docs/30-plan-de-mejora.md). Dicen qué ya existe, dónde está y qué plan sigue. No audites todo el repositorio de nuevo.
+- Antes de construir una capacidad, búscala en esa tabla y con `grep`. Si ya existe, extiéndela.
+- No arregles un comportamiento con una regla nueva, detección de palabras o una instrucción específica. Busca la causa arquitectónica.
+- Trabaja un plan a la vez. Al terminar, marca su casilla en docs/30, actualiza docs/00 y el README si el cambio es grande.
+
 ## Forma de trabajo
 
 - Cuando el usuario plantee una idea, pida una propuesta o pregunte cómo implementar una funcionalidad, presenta un plan breve de implementación.

@@ -1,0 +1,126 @@
+# Plan de mejora de StoneBot
+
+**Estado:** vigente desde el 29 de noviembre de 2026. Base: `b8efecc`. Punto de partida para cualquier agente: [docs/00-estado-actual.md](00-estado-actual.md).
+
+## Para qué sirve
+
+StoneBot ya tiene continuidad, recuperación, verificación de efectos y un núcleo separado de la ventana. Lo que limita al asistente diario es **cómo se arma lo que ve el modelo en cada turno**. Este plan corrige esas causas sin añadir reglas por comportamiento.
+
+## Diagnóstico resumido
+
+1. **El código decide qué herramientas existen en cada turno.** `chat_with_tools` (`turn_worker.py`, ~1500 líneas) combina banderas calculadas con regex (`request_routing.py`) y cada combinación arma un catálogo y unas directivas distintas.
+2. **La privacidad se implementa quitando herramientas.** `limit_tools` solo reduce el catálogo. Tras leer datos privados, editar, cargar una Skill o lanzar un proceso se pierden herramientas (p. ej. la web nativa). Eso impide combinar capacidades en encargos nuevos.
+3. **La memoria solo se lee si el modelo la pide.** Se guarda sola, pero no llega al contexto al iniciar.
+4. **El presupuesto mide reloj, no progreso.** 10 peticiones y 60 s por turno de chat penalizan a un modelo local lento.
+5. **No hay evaluación de asistente diario.** Las campañas usan archivos, MCP y procesos sintéticos.
+6. **El proveedor decide las capacidades.** Las herramientas nativas generales exigen Ollama local verificado.
+
+## Orden de trabajo
+
+Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza hasta que el anterior esté cerrado y documentado.
+
+| Plan | Nombre | Estado |
+|---|---|---|
+| 0 | Orientación y línea base | [x] Hecho (29 nov 2026). Línea base: 39/41 suites; 2 regresiones respecto a `main`. |
+| 1 | Red de seguridad y registro único de capacidades | [ ] |
+| 2 | Privacidad como permiso, no como poda | [ ] |
+| 3 | Contexto personal al inicio del turno | [ ] |
+| 4 | Presupuesto por progreso y «continuar» | [ ] |
+| 5 | Evaluación de asistente y Skills personales | [ ] |
+
+---
+
+## Plan 0 · Orientación y línea base
+
+**Causa que ataca:** Codex y ChatGPT pierden el hilo y vuelven a revisar el repositorio completo para descubrir lo que ya existe.
+
+**Cambios**
+- `docs/00-estado-actual.md`: qué existe, dónde, qué falta, reglas de trabajo y decisiones.
+- Este plan.
+- `AGENTS.md`: sección «Antes de empezar» que obliga a leer ambos documentos y a actualizarlos al terminar.
+- `README.md`: enlace a ambos documentos.
+- Línea base de pruebas registrada en `docs/00-estado-actual.md`.
+
+**No incluye:** cambios de código ni evaluaciones.
+
+**Criterio de cierre:** un agente nuevo puede ubicar cualquier capacidad existente leyendo solo `AGENTS.md` y docs/00. Línea base de pruebas anotada.
+
+**Opcional (Plan 0b):** adelgazar el README (80 KB). Mover la narrativa de «Revisión arquitectónica del núcleo» a un historial y dejar el README como guía de uso.
+
+---
+
+## Plan 1 · Red de seguridad y registro único de capacidades
+
+**Causa que ataca:** deficiencia 1. No se puede refactorizar `chat_with_tools` sin saber qué ofrece hoy en cada escenario.
+
+**Cambios**
+0. **Primero, las dos regresiones de la línea base** (`tests/test_tasks.py` desde `e3cb727` y `tests/test_experiences.py` desde `76f8745`; ver docs/00). Para cada una, decidir si el código perdió un comportamiento que se quería conservar o si la prueba quedó obsoleta, y corregir lo que corresponda.
+1. **Pruebas de caracterización.** Un test que, para unos 10 escenarios, registra los nombres de herramientas ofrecidas en la primera ronda y la frontera tras `load_skill`, edición y proceso. Escenarios: chat local simple, proyecto con carpeta, nube, enlace web, petición de memoria, petición MCP, carpeta de trabajo de la CLI, tarea guardada, adjuntos, tras cargar una Skill. Usa el arnés existente (`tests/engine_harness.py`).
+2. **`capabilities.py`.** Un registro donde cada capacidad declara: nombre, esquema, clase (lectura, privada, red, efecto, proceso), condiciones (local, memoria compartida, Windows, diario) y su ejecutor. `turn_catalog.py` lo consume. Se mueve el armado de `chat_with_tools` sin cambiar el comportamiento.
+
+**No incluye:** cambiar qué se ofrece ni eliminar regex todavía.
+
+**Criterio de cierre:** las pruebas de caracterización pasan antes y después. `chat_with_tools` es más corta. Todas las suites siguen verdes.
+
+---
+
+## Plan 2 · Privacidad como permiso, no como poda
+
+**Causa que ataca:** deficiencia 2. Hoy cargar una Skill o editar un archivo quita la web y el terminal.
+
+**Cambios**
+- Clasificar herramientas por lo que pueden hacer con datos (Plan 1): fuente privada, salida a red, efecto.
+- Tras una lectura privada, una herramienta de salida a red **sigue visible** y pide confirmación mostrando el motivo («ya leíste datos locales»). El diálogo de autorización ya existe.
+- Mantener la poda dura solo en estados de verificación: operación denegada y efecto sin confirmar.
+- Retirar de `limit_tools` las podas por `load_skill`, edición nativa y primer proceso.
+
+**No incluye:** relajar las protecciones de rutas, las denegaciones ni los bloqueos de alcance validados en 5.8 (S04, G08).
+
+**Criterio de cierre:** el encargo «lee un archivo, busca contexto en la web y guarda un informe» se completa con una confirmación. Los casos de seguridad de 5.8 siguen en verde.
+
+---
+
+## Plan 3 · Contexto personal al inicio del turno
+
+**Causa que ataca:** deficiencia 3. Un asistente diario debe conocer al usuario sin esperar a que el modelo consulte.
+
+**Cambios**
+- En `operational_context.py`, un bloque acotado (tamaño máximo fijo) con preferencias y los pocos recuerdos de StoneWave más relevantes para el mensaje, recuperados por código.
+- Solo cuando `share_memory` lo permite. Con nube, solo si `cloud_memory` está activo.
+- Si StoneWave falla, el turno sigue sin el bloque.
+- La traza registra qué se inyectó.
+
+**No incluye:** cambiar cómo se guardan los recuerdos.
+
+**Criterio de cierre:** prueba con memoria simulada. Coste en tokens medido (`prompt_eval_count`) y anotado. Comportamiento sin memoria sin cambios.
+
+---
+
+## Plan 4 · Presupuesto por progreso y «continuar»
+
+**Causa que ataca:** deficiencia 4. El límite de 60 s cuenta la latencia del modelo.
+
+**Cambios**
+- Separar el tiempo de espera del modelo del tiempo de trabajo, o subir los valores por defecto.
+- Al agotar el presupuesto, cerrar con lo verificado y ofrecer continuar. El diario ya sabe reanudar.
+- Los límites siguen configurables por variables de entorno.
+
+**Criterio de cierre:** `tests/test_turn_budget.py` actualizado. Un encargo de 4 rondas con modelo local lento termina o se puede continuar sin repetir lo hecho.
+
+---
+
+## Plan 5 · Evaluación de asistente y Skills personales
+
+**Causa que ataca:** deficiencia 5. Sin esto no se mide si la arquitectura nueva compone capacidades.
+
+**Cambios**
+- De 8 a 10 encargos de asistente diario, definidos con Luis, que mezclen memoria, archivos, web, Skills y MCP. Matriz **separada** de las reservas de 5.8 (S04, G08, V01–V04).
+- Skills con archivos de apoyo y de 2 a 3 Skills reales para el uso diario (que elige Luis).
+
+**Criterio de cierre:** resultados por modelo documentados y los fallos clasificados (modelo, arquitectura o ausente).
+
+---
+
+## Después de estos planes
+
+Programación y recordatorios, plan de pasos que mantenga el modelo, herramientas nativas con modelos en la nube, integraciones personales y delegación. Se priorizan con los resultados del Plan 5.

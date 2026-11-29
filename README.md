@@ -8,6 +8,11 @@
 
 StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con StoneWave y combina el chat con herramientas para ayudar al usuario a realizar tareas y verificar resultados.
 
+## Estado y plan de mejora
+
+- [Estado actual](docs/00-estado-actual.md): qué existe, dónde está, qué falta y reglas de trabajo. Es el punto de partida para cualquier agente o colaborador.
+- [Plan de mejora](docs/30-plan-de-mejora.md): los planes 0 a 5 para convertir a StoneBot en asistente de uso diario, con su estado.
+
 ## Principios
 
 - **Primero razonamiento; después apariencia y cuerpo.**
