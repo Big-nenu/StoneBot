@@ -169,6 +169,9 @@ class TurnBudget:
                 self.partial |= any(data.get(key) is True for key in ("parcial", "partial", "truncated"))
                 self.partial |= any(data.get(key) not in (None, "") for key in
                                     ("next_cursor", "nextCursor", "next_page_token", "nextPageToken"))
+                if name == "web_search" and isinstance(rows := data.get("resultados"), list):
+                    text = json.dumps(sorted({row["url"] for row in rows
+                                              if isinstance(row, dict) and isinstance(row.get("url"), str)}))
         if result.code == "CURSOR_ESTANCADO" or name == "consultar_proceso":
             try:
                 data = json.loads(text)

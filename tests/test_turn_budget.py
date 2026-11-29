@@ -67,6 +67,13 @@ def test_progress_and_bounds():
     budget.round(before)
     assert len(budget.progress) == 2 and budget.stalled == 0
 
+    budget = TurnBudget(BudgetLimits())
+    initial = ToolResult('{"consulta":"uno","resultados":[{"url":"https://example.com/a"},{"url":"https://example.com/b"}]}')
+    repeated = ToolResult('{"consulta":"dos","resultados":[{"url":"https://example.com/b"},{"url":"https://example.com/a"}]}')
+    budget.observe("web_search", initial)
+    budget.observe("web_search", repeated)
+    assert len(budget.progress) == 1
+
 
 async def test_shared_request_guard():
     worker = Worker([{"role": "user", "content": "Consulta datos."}], budget_limits=BudgetLimits(requests=3, batch=2))

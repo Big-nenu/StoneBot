@@ -28,6 +28,28 @@ def excerpt(value, limit):
     return value[:half] + " […] " + value[-half:]
 
 
+def web_excerpt(content, limit):
+    """Preserva el comienzo del artículo y las rutas de navegación al abreviar."""
+    try:
+        page = json.loads(content)
+    except (ValueError, RecursionError):
+        return excerpt(content, limit)
+    if not isinstance(page, dict) or not isinstance(page.get("contenido"), str):
+        return excerpt(content, limit)
+    title = f"Página consultada: {page.get('url', '')}\n"
+    remaining = max(0, limit - len(title))
+    links = []
+    link_limit = remaining // 2
+    for item in page.get("enlaces", []):
+        line = f"{item['texto']}: {item['url']}\n"
+        if len(line) <= link_limit:
+            links.append(line)
+            link_limit -= len(line)
+    linked = "Enlaces:\n" + "".join(links) if links else ""
+    body = page["contenido"][:max(0, remaining - len(linked))]
+    return title + linked + body
+
+
 class ChatContext:
     def __init__(self, limit=CONTEXT_CHARS):
         self.limit = limit
@@ -78,8 +100,9 @@ class ChatContext:
             content = m.get("content") or ""
             if m.get("role") == "tool" and len(content) > page and m.get("tool_name") != RECALL.function.name:
                 self.archive[i + 1] = content
+                chunk = web_excerpt(content, page) if m.get("tool_name") == "web_fetch" else excerpt(content, page)
                 m = {**m, "content": f"[Resultado abreviado, referencia {i + 1}, {len(content)} caracteres]\n"
-                     + excerpt(content, page)}
+                       + chunk}
             view.append(m)
         return view
 

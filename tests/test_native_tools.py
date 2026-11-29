@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ollama import Message
 from types import SimpleNamespace
 
-from chat_execution import ChatExecution
+from chat_execution import ChatContext, ChatExecution
 from engine_harness import FakeModel, call, reply, run_turn
 from local_files import FileSettings
 from mcp_pool import McpPool
@@ -70,7 +70,7 @@ def test_web(root, pool):
                 call("web_fetch", url="https://example.com"),
                 reply("La versión 2 añade copias incrementales."))
             search.assert_called_once_with("noticias")
-            fetch.assert_called_once_with("https://example.com")
+            fetch.assert_called_once_with("https://example.com", link_query="¿Qué novedades hay?")
             assert "La versión 2 añade copias incrementales." in events.result.text
             assert "No puedo confirmar que la información esté completa." in events.result.text
             assert "Debes consultar" not in events.result.text
@@ -114,6 +114,25 @@ def test_web(root, pool):
         assert native_web.read_page("https://example.com")["contenido"] == (
             "Cambios\nSe redujo el uso de memoria.\nSe conserva este párrafo.")
 
+    html = ('<nav><a href="menu">Menú</a></nav><main><a href="install">Instalación</a>'
+            '<a href="command-palette/overview#inicio"><strong>Command</strong> Palette</a>'
+            '<a href="command-palette/overview">Otra etiqueta</a><a href="#inicio">Volver</a>'
+            '<a href="javascript:void(0)">Acción</a></main>')
+    base = "https://example.com/docs/"
+    with patch("native_web.fetch", return_value=(base, html, "text/html", False)):
+        data = native_web.read_page(base, link_query="¿Dónde está Command Palette?")
+        assert data["enlaces"] == [
+            {"texto": "Command Palette", "url": base + "command-palette/overview"},
+            {"texto": "Instalación", "url": base + "install"},
+        ]
+        data["contenido"] = "Introducción del artículo. " * 150
+        messages = [{"role": "user", "content": "Investiga Command Palette."},
+                    {"role": "tool", "tool_name": "web_fetch", "content": json.dumps(data)}]
+        context = ChatContext(500)
+        compact = context.view(messages)[-1]["content"]
+        assert base + "command-palette/overview" in compact and "Introducción del artículo." in compact
+        assert context.archive[2] == messages[-1]["content"]
+
 
 def test_save_after_web_draft(root, pool):
     target = root / "informe-web.md"
@@ -130,6 +149,27 @@ def test_save_after_web_draft(root, pool):
     assert "ejecutar_proceso" not in model.requests[2]["tools"]
     assert "web_fetch" not in model.requests[3]["tools"]
     assert target.read_text(encoding="utf-8") == f"Menor uso de memoria. Fuente: {url}"
+    assert worker.execution.state["steps"][-1]["status"] == "verificada en disco"
+
+
+def test_save_after_stalled_search(root, pool):
+    target = root / "busqueda.md"
+    url = "https://example.com/release"
+    results = {"estado": "ok", "resultados": [{"titulo": "Notas", "url": url}]}
+    data = {"estado": "ok", "url": url, "contenido": "Las notas publican la fecha 14 de marzo.", "truncado": False}
+    with (patch("native_web.search", return_value=results), patch("native_web.read_page", return_value=data)):
+        worker, _, model = run(root, pool, f'Investiga la fecha y guarda el informe en "{target}".',
+            call("web_search", query="notas lanzamiento"),
+            call("web_fetch", url=url),
+            call("web_search", query="fecha del lanzamiento"),
+            call("web_search", query="fecha en las notas"),
+            call("edit_local_text", path=str(target), action="create", text=f"14 de marzo. Fuente: {url}"),
+            reply(f"Informe guardado en {target}."))
+    review = model.requests[4]
+    assert "Revisión interna del cierre" in review["messages"][0]["content"]
+    assert "edit_local_text" in review["tools"]
+    assert not {"web_search", "web_fetch", "ejecutar_proceso"}.intersection(review["tools"])
+    assert target.read_text(encoding="utf-8") == f"14 de marzo. Fuente: {url}"
     assert worker.execution.state["steps"][-1]["status"] == "verificada en disco"
 
 
@@ -201,6 +241,8 @@ if __name__ == "__main__":
             print("PASS web, consentimiento y aislamiento privado (red simulada)")
             test_save_after_web_draft(root, pool)
             print("PASS guardado verificado tras leer una página y revisar el borrador")
+            test_save_after_stalled_search(root, pool)
+            print("PASS guardado verificado cuando las búsquedas ya no aportan fuentes")
             test_completion_boundary(root, pool)
             print("PASS revisión web sin escrituras y saludos sin rondas extra")
             test_save_after_draft_without_mcp(root, pool)

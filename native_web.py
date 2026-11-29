@@ -1,19 +1,22 @@
 """Lectura web pública acotada, sin credenciales, sin ejecutar contenido remoto."""
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 from time import monotonic
 from html.parser import HTMLParser
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urldefrag, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from read_tools import read_tool
 
 MAX_BYTES = 512 * 1024
 MAX_TEXT = 12000
-FETCH = read_tool("web_fetch", "Abre una URL HTTPS pública y obtiene su texto. No ejecuta JavaScript. Requiere autorización para la petición externa.",
-                  {"url": {"type": "string", "maxLength": 2048}}, ["url"])
+FETCH = read_tool("web_fetch", "Abre una URL HTTPS pública y devuelve su texto y enlaces. Para navegar un índice, usa link_query "
+                  "con palabras del enlace que buscas. Requiere autorización para la petición externa.",
+                  {"url": {"type": "string", "maxLength": 2048},
+                   "link_query": {"type": "string", "maxLength": 200}}, ["url"])
 SEARCH = read_tool("web_search", "Busca información pública mediante el RSS de Bing. Devuelve enlaces y títulos, no verifica su contenido. Requiere autorización.",
                    {"query": {"type": "string", "maxLength": 400}}, ["query"])
 
@@ -99,52 +102,89 @@ class Page(HTMLParser):
         self.main_depth = 0
         self.text = []
         self.main = []
-        self.markdown = []
-        self.markdown_depth = 0
+        self.article = []
+        self.article_depth = 0
+        self.links = []
+        self.main_links = []
+        self.anchor = None
 
     def add(self, text):
         if not self.hidden:
             self.text.append(text)
             if self.main_depth:
                 self.main.append(text)
-            if self.markdown_depth:
-                self.markdown.append(text)
+            if self.article_depth:
+                self.article.append(text)
+            if self.anchor is not None:
+                self.anchor[1].append(text)
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "noscript", "template", "nav", "footer"):
             self.hidden += 1
         if tag == "main":
             self.main_depth += 1
-        if tag == "div" and (self.markdown_depth or (self.main_depth and not self.hidden
-                and "markdown-body" in (dict(attrs).get("class") or "").split())):
-            self.markdown_depth += 1
+        if tag == "a" and not self.hidden and (href := dict(attrs).get("href")):
+            self.anchor = (href, [], bool(self.main_depth))
+        if tag == "div" and (self.article_depth or (self.main_depth and not self.hidden
+                and {"markdown-body", "content"}.intersection((dict(attrs).get("class") or "").split()))):
+            self.article_depth += 1
         if tag in ("p", "br", "li", "h1", "h2", "h3", "h4", "div", "section", "article", "main"):
             self.add("\n")
 
     def handle_endtag(self, tag):
+        if tag == "a" and self.anchor is not None:
+            href, fragments, main = self.anchor
+            self.anchor = None
+            title = " ".join("".join(fragments).split())
+            if title:
+                (self.main_links if main else self.links).append((href, title))
         if tag in ("script", "style", "noscript", "template", "nav", "footer"):
             self.hidden = max(0, self.hidden - 1)
         if tag == "main":
             self.main_depth = max(0, self.main_depth - 1)
         if tag in ("p", "li", "h1", "h2", "h3", "h4", "div", "section", "article"):
             self.add("\n")
-        if tag == "div" and self.markdown_depth:
-            self.markdown_depth -= 1
+        if tag == "div" and self.article_depth:
+            self.article_depth -= 1
 
     def handle_data(self, data):
         self.add(data)
 
 
-def read_page(url):
+def page_links(anchors, source, query):
+    terms = {word for word in re.findall(r"[^\W\d_]+", query.casefold()) if len(word) >= 4}
+    links = {}
+    for href, title in anchors:
+        if href.startswith("#") or "\\" in href or any(ord(char) <= 32 for char in href):
+            continue
+        try:
+            url = urldefrag(urljoin(source, href)).url
+            parts = urlsplit(url)
+            if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+                    or parts.password is not None or parts.port not in (None, 443)
+                    or url == urldefrag(source).url or len(url) > 2048):
+                continue
+        except ValueError:
+            continue
+        score = sum(term in f"{title} {parts.path}".casefold() for term in terms)
+        if url not in links or score > links[url][0]:
+            links[url] = (score, title[:150])
+    ordered = sorted(links, key=lambda url: links[url][0], reverse=True)
+    return [{"texto": links[url][1], "url": url} for url in ordered[:16]]
+
+
+def read_page(url, *, link_query=""):
     final, body, kind, truncated = fetch(url)
+    links = []
     if not kind.startswith("text/plain"):
         parser = Page()
         parser.feed(body)
         main = "".join(parser.main)
-        markdown = "".join(parser.markdown)
-        visible = next((part for part in (markdown, main) if part.strip()), "".join(parser.text))
+        article = "".join(parser.article)
+        visible = next((part for part in (article, main) if part.strip()), "".join(parser.text))
         body = "\n".join(" ".join(line.split()) for line in visible.splitlines() if line.strip())
-    return {"estado": "ok", "url": final, "contenido": body[:MAX_TEXT],
+        links = page_links(parser.main_links or parser.links, final, link_query)
+    return {"estado": "ok", "url": final, "enlaces": links, "contenido": body[:MAX_TEXT],
             "truncado": truncated or len(body) > MAX_TEXT}
 
 
