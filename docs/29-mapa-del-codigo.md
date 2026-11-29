@@ -31,4 +31,6 @@ Este inventario se apoya en los puntos de entrada, las importaciones locales y e
 
 El armado de la oferta nativa y el enlace de los esquemas originales de MCP están en `turn_catalog.py`. `turn_worker.py` todavía calcula el alcance, abre las conexiones, registra los ejecutores y coordina la recuperación y el cierre. `ToolLoop` ejecuta las rondas sobre `TurnTools`, el catálogo que valida llamadas y reduce el conjunto disponible según el alcance vigente.
 
+En el chat local, un lector web nativo limitado a la URL indicada por el usuario puede compartir el turno con los lectores y editores locales. `turn_catalog.py` ofrece ese lector con destino fijo y `turn_worker.py` lo comprueba antes de pedir autorización. El alcance de una Skill reutiliza las operaciones locales compatibles, incluida la edición con confirmación. La prueba del turno combinado está en `tests/test_native_tools.py`.
+
 Las suites `test_native_tools.py`, `test_mcp_visibility.py` y `test_execution_gate.py` ejercitan la oferta, validación y restricciones de las herramientas. `test_stonebot_cli.py` cubre el arranque y los turnos por terminal, y `test_parity_58.py` compara el recorrido compartido entre la CLI y el escritorio.

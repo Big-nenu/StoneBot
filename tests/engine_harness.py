@@ -11,7 +11,7 @@ import mcp_client
 import turn_worker
 
 
-def call(name, **args):
+def call(name, /, **args):
     return SimpleNamespace(message=Message(role="assistant", tool_calls=[
         {"function": {"name": name, "arguments": args}},
     ]))
@@ -61,7 +61,7 @@ class EventRecorder(RecordingEvents):
         return [(self.result.kind, self.result.text)]
 
 
-def run_turn(worker, model, profile, *, approve=False):
+def run_turn(worker, model, profile, *, approve=False, skills=None):
     events = EventRecorder(approve=approve)
     worker.events = events
     with ExitStack() as stack:
@@ -69,7 +69,7 @@ def run_turn(worker, model, profile, *, approve=False):
         stack.enter_context(patch.object(turn_worker, "Client", return_value=SimpleNamespace(chat=model.chat)))
         stack.enter_context(patch.object(turn_worker, "ollama_model_is_local", return_value=True))
         stack.enter_context(patch.object(turn_worker, "automatic_memory_enabled", return_value=False))
-        stack.enter_context(patch.object(turn_worker.Worker, "enabled_skills", return_value={}))
+        stack.enter_context(patch.object(turn_worker.Worker, "enabled_skills", return_value=skills or {}))
         stack.enter_context(patch.object(turn_worker, "load_servers", return_value={}))
         events.result = worker.run()
     return events

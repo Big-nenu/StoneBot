@@ -1514,15 +1514,14 @@ class Worker:
             return "¿Qué enlace quieres que abra? Pásamelo para consultar la página correcta."
         web_tools_only = bool(web_link) or source == "web"
         explicit_memory = ordinary_turn and requests_memory(user_text)
-        # El chat local ordinario elige capacidades directamente. Las rutas
-        # especiales conservan sus límites de privacidad y alcance.
-        general_local = (ordinary_turn and source is None and not self.ai.cloud
-                         and isinstance(self.pool, McpPool)
-                         and (self.workspace is not None or not (local_read or web_tools_only or explicit_memory or uses_mcp(user_text)))
-                         and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
-                         and not (self.private_read or self.read_sw_activity)
-                         and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
-                         and await self.verify_local_ollama())
+        ordinary_local = (ordinary_turn and source is None and not self.ai.cloud
+                          and isinstance(self.pool, McpPool)
+                          and (self.workspace is not None or not (local_read or explicit_memory or uses_mcp(user_text)))
+                          and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
+                          and not (self.private_read or self.read_sw_activity)
+                          and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
+                          and await self.verify_local_ollama())
+        general_local = ordinary_local and not web_tools_only
         task_files = self.task is not None and not uses_mcp(self.task["objective"])
         offer_local_files = not self.ai.cloud and (attachment_context or task_files or (
             ordinary_turn and not web_tools_only and source in (None, "memoria", "archivos")
@@ -1811,6 +1810,8 @@ class Worker:
                             and web_link.startswith("https://")
                             and web_link == referenced_web_link([m for m in routing_messages[-5:] if m["role"] == "user"])):
                         native_exact = True
+                        # El lector con destino fijo se compone con las herramientas locales del chat.
+                        general_local = ordinary_local
                         specs = []
                     else:
                         return "No pude abrir el enlace. Necesito una URL HTTPS pública o una herramienta web habilitada."
@@ -1965,12 +1966,14 @@ class Worker:
             local_reads = {item.function.name for item in restricted_specs} | {RECALL.function.name}
             if general_local:
                 local_reads.add(native_math.CALCULATE.function.name)
-            skill_scope = (local_reads if visibility else
-                           local_reads | {name for name, entry in external.items() if safe_read(entry[2])})
-            # Este ejecutor exige el destino solicitado y confirma ruta y contenido con el usuario.
             private_scope = local_reads | ({LOCAL_MARKDOWN.function.name} if local_markdown else set())
             if native_edit:
                 private_scope.add(native_files.EDIT.function.name)
+            if native_exact:
+                private_scope.add(native_web.FETCH.function.name)
+            skill_scope = private_scope.copy()
+            if not visibility:
+                skill_scope.update(name for name, entry in external.items() if safe_read(entry[2]))
             private_scope.update(delivery_tools)
             if ordinary_turn and not self.ai.cloud and not external_requested and EXPERIENCES_TOOL in specs:
                 private_scope.add(query_experiences.__name__)
@@ -2805,12 +2808,15 @@ class Worker:
 
             async def execute_native_web(name, arguments):
                 self.used_external_source = True
-                if self.private_read or self.read_sw_activity or self.ai.cloud or not await self.verify_local_ollama():
+                if native_exact:
+                    if arguments.get("url") != web_link:
+                        return ToolResult("Usa exactamente el enlace indicado por el usuario.",
+                                          reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
+                    arguments = {"url": web_link}
+                if (self.ai.cloud or not await self.verify_local_ollama()
+                        or (self.private_read or self.read_sw_activity) and not native_exact):
                     return ToolResult("La consulta web no está disponible tras acceder a datos privados.",
                                       reuse=False, status="sin ejecutar", code="DESTINO_BLOQUEADO")
-                if native_exact and arguments.get("url") != web_link:
-                    return ToolResult("Usa exactamente el enlace indicado por el usuario.",
-                                      reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
                 if not await self.confirm_external("Web pública", name, arguments, local=True):
                     return ToolResult("La consulta web no fue autorizada.", reuse=False, status="sin ejecutar",
                                       code="OPERACION_DENEGADA")
@@ -2818,8 +2824,8 @@ class Worker:
                 try:
                     fn, value = ((native_web.read_page, arguments["url"]) if name == native_web.FETCH.function.name
                                  else (native_web.search, arguments["query"]))
-                    options = ({"link_query": arguments.get("link_query") or user_text}
-                               if name == native_web.FETCH.function.name else {})
+                    link_query = arguments.get("link_query") or user_text
+                    options = {"link_query": link_query} if name == native_web.FETCH.function.name else {}
                     async with asyncio.timeout(min(20, self.budget.remaining())):
                         data = await asyncio.to_thread(fn, value, **options)
                 except (OSError, ValueError, TimeoutError) as exc:

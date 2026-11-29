@@ -11,8 +11,8 @@ from tool_loop import TurnTools
 
 def native_tools(*, general_local, selected_web, exact_web, edit, read_text, read_memory=None):
     """Reúne las herramientas nativas y los lectores que registra el turno."""
-    web_specs = ([native_web.FETCH, native_web.SEARCH] if general_local or selected_web else
-                 [native_web.FETCH] if exact_web else [])
+    web_specs = ([native_web.FETCH] if exact_web else
+                 [native_web.FETCH, native_web.SEARCH] if general_local or selected_web else [])
     specs = list(web_specs)
     reads = {}
     if general_local:

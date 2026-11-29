@@ -319,6 +319,36 @@ def test_workspace_integration_conflict(root, pool):
     assert not events.select("mcp_confirmation")
 
 
+def test_skill_and_exact_link_keep_local_tools(root, pool):
+    notes = root / "notas-aula.txt"
+    notes.write_text("Aforo interno: 14.", encoding="utf-8")
+    report = root / "comparacion-aula.md"
+    url = "https://example.com/lumen"
+    prompt = f'Abre el enlace {url}, compara con "{notes}" y usa la Skill informe para guardar "{report}".'
+    content = f"## Contraste comprobado\nAforo público: 18 ({url}). Aforo interno: 14 ({notes})."
+    body = '{"estado":"ok","skill":"informe","instrucciones":"Incluye ambas fuentes."}'
+    model = FakeModel(
+        call("load_skill", name="informe"),
+        call("read_local_text", path=str(notes)),
+        call("web_fetch", url="https://example.com/destino-distinto"),
+        call("web_fetch", url=url, link_query="Aforo interno: 14."),
+        call("edit_local_text", path=str(report), action="create", text=content),
+        reply("Informe guardado."))
+    worker = worker_for(root, pool, prompt)
+    data = {"estado": "ok", "url": url, "contenido": "Aforo oficial: 18.", "truncado": False}
+    skill = SimpleNamespace(description="Presenta un contraste con fuentes.")
+    with (patch("turn_worker.load_file_settings", return_value=FileSettings({"read": "allow"})),
+          patch("turn_worker.Worker.load_turn_skill", return_value=body),
+          patch("native_web.read_page", return_value=data) as fetch):
+        events = run_turn(worker, model, root / "perfil", approve=True, skills={"informe": skill})
+    fetch.assert_called_once_with(url, link_query=prompt)
+    assert events.result.kind == "finished" and report.read_text(encoding="utf-8") == content
+    assert all({"web_fetch", "read_local_text", "edit_local_text"} <= set(request["tools"])
+               and "web_search" not in request["tools"] for request in model.requests[:5])
+    assert events.select("mcp_confirmation") == [
+        ("mcp_confirmation", "web_fetch"), ("mcp_confirmation", "editar archivo de texto")]
+
+
 def test_powershell(root):
     action, command, wait = process_tools.translate(process_tools.EXECUTE,
         {"programa": "powershell", "argumentos": ["-NoProfile", "-NonInteractive", "-Command", "Write-Output 'SB-NATIVE-OK'"],
@@ -357,6 +387,8 @@ if __name__ == "__main__":
             print("PASS lectura, edición y ejecución en la carpeta elegida y rechazo fuera de ella")
             test_workspace_integration_conflict(root, pool)
             print("PASS conflicto de integración comunicado en el cierre")
+            test_skill_and_exact_link_keep_local_tools(root, pool)
+            print("PASS enlace fijo, Skill, lectura privada y guardado autorizado en un turno")
             test_powershell(root)
             print("PASS PowerShell real con alias y directorio por defecto")
     finally:
