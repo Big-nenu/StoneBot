@@ -436,28 +436,27 @@ La primera vez se usa el tema oscuro de StoneBot. El botón **Restaurar** junto 
 
 Para reiniciar la memoria experimental, cierra StoneBot y mueve su `memoria.db` y los archivos auxiliares de SQLite que existan a una carpeta de respaldo. Luego crea una base vacía con `python -B stonebot_memory.py conclusiones memoria`. Para restaurar, con StoneBot cerrado, mueve la base experimental actual a otra carpeta y devuelve los archivos del respaldo a la carpeta de StoneBot.
 
-## Archivos actuales
+## Mapa del código
+
+La CLI y el escritorio son dos entradas al mismo motor. Para diagnosticar un encargo, sigue este recorrido desde la interfaz que lo recibió.
 
 ```text
-StoneBot/
-├── README.md
-├── README-Hermes.md
-├── app.py                # arranque y ventana principal
-├── turn_worker.py        # ejecución del turno de chat
-├── tool_loop.py          # rondas del modelo y resultados de herramientas
-├── request_routing.py    # elección de fuente para el turno
-├── attachment_actions.py # guardado solicitado desde el chat
-├── stonewave_memory.py   # cliente MCP de la memoria personal
-├── stonebot_service.py   # acceso de la CLI a la base experimental
-├── identity.py           # identidad declarada de StoneBot en SQLite local
-├── stonebot_memory.py    # línea de comandos: identidad, integración, sueño y publicación revisada
-├── app-backup.py         # GUI anterior sin memoria persistente
-├── test_memory.py        # consulta manual de la memoria experimental
-├── stonebot_engine/      # motor SQLite, modelos, notas y validación de rutas
-├── tests/                # funcionamiento y aislamiento con bases temporales
-└── docs/
-    └── 01-primer-experimento-que-ve.md
+stonebot_cli.py / app.py
+        │
+        ↓
+chat_session.py prepara el turno
+        │
+        ↓
+cli_turn_runner.py / qt_turn_runner.py
+        │
+        ↓
+turn_worker.py
+    ├→ turn_catalog.py
+    ├→ tool_loop.py → ejecutores
+    └→ turn_evidence.py / tool_execution.py
 ```
+
+Consulta el [inventario del código y guía de diagnóstico](docs/29-mapa-del-codigo.md) para distinguir las entradas de la aplicación, los módulos activos, las utilidades de mantenimiento y los archivos históricos.
 
 Después de una llamada, el catálogo del agente conserva las operaciones compatibles con los datos que recibió. Un proceso que devuelve un error puede dar paso a un comando corregido en el mismo turno. Cada lanzamiento vuelve a mostrar el ejecutable, los argumentos y la carpeta para su autorización. Las lecturas privadas conservan las consultas locales permitidas y bloquean nuevos lanzamientos y destinos externos. Las Skills conservan su límite de lectura. El diario guarda las restricciones para la reanudación del encargo.
 
@@ -474,6 +473,7 @@ Después de una llamada, el catálogo del agente conserva las operaciones compat
 | Cómo se prepara un turno y se guarda, regenera o restaura una respuesta | [`chat_session.py`](chat_session.py) mantiene la conversación y coordina el historial. |
 | Cómo se prepara y abrevia el contexto que recibe el modelo | [`operational_context.py`](operational_context.py) y [`chat_execution.py`](chat_execution.py) |
 | Cómo SB ejecuta el turno y solicita permisos | [`turn_worker.py`](turn_worker.py) ejecuta el motor. [`tool_loop.py`](tool_loop.py) valida el catálogo y usa [`tool_validation.py`](tool_validation.py) para los argumentos. [`turn_events.py`](turn_events.py) define sus eventos y su resultado. |
+| Qué herramientas nativas entran al catálogo y qué esquema valida una herramienta MCP | [`turn_catalog.py`](turn_catalog.py) arma la oferta inicial con el alcance calculado por el turno. |
 | Cómo la ventana recibe los eventos y confirma permisos | [`qt_turn_runner.py`](qt_turn_runner.py) conecta el motor con Qt. |
 | Cómo comprobar el turno de chat sin abrir la ventana | [`tests/test_engine_headless.py`](tests/test_engine_headless.py), con el modelo simulado de [`tests/engine_harness.py`](tests/engine_harness.py) |
 | Cómo SB registra los ejecutores, comprueba las herramientas ofrecidas en cada ronda y devuelve los resultados al modelo | [`tool_loop.py`](tool_loop.py), clases `TurnTools` y `ToolLoop` |

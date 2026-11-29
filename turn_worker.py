@@ -56,7 +56,7 @@ from mcp_pagination import NEXT_FIELDS, is_cursor, page_continuation_allowed, re
 from mcp_read_recovery import EmptyMcpReads, empty_read
 from mcp_permissions import allowed, independent_read_arguments, independent_read_requests, permission_signature, remember, safe_read
 from read_tools import (
-    LOCAL_FILES, LOCAL_READ_BLOCKS, MAX_OFFSET, MEMORY_QUERY, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES,
+    LOCAL_FILES, LOCAL_READ_BLOCKS, MAX_OFFSET, PAGE_CHARS, PROJECT_FILE, PROJECT_LINK, RANK_FILES,
     LocalReadDenied, ReadTool, local_file_request, local_read_error, project_file_path,
     project_read_tools, project_text_for_model, read_result, resolve_target,
 )
@@ -77,7 +77,8 @@ from tasks import (
     step_caption, task_context, upgrade_task,
 )
 from tool_execution import CONTROL, OBSERVED, CallLedger
-from tool_loop import EndTurn, ToolLoop, ToolResult, TurnTools
+from tool_loop import EndTurn, ToolLoop, ToolResult
+from turn_catalog import build_turn_catalog, native_tools
 from turn_budget import BudgetLimits, ProviderUnavailable, REPAIRS, TurnBudget, TurnLimit
 from turn_evidence import Evidence
 from turn_events import NullEvents, TurnEvents, TurnOutcome
@@ -1816,18 +1817,13 @@ class Worker:
 
             registered_reads = dict(project_reads)
             native_edit = (general_local and managed_process.WINDOWS_BACKEND and self.execution is not None)
-            native_web_specs = ([native_web.FETCH, native_web.SEARCH] if general_local or native_selected_web else
-                                [native_web.FETCH] if native_exact else [])
-            web_names = {tool.function.name for tool in native_web_specs}
-            specs.extend(native_web_specs)
-            if general_local:
-                registered_reads[native_files.READ.function.name] = ReadTool(native_files.READ, self.read_local_text)
-            if native_edit:
-                specs.append(native_files.EDIT)
-            if general_local and self.memory is not None and self.share_memory:
-                # Reutiliza la lectura privada existente. StoneWave solo se conecta
-                # si el modelo necesita buscar un recuerdo.
-                registered_reads[MEMORY_QUERY.function.name] = ReadTool(MEMORY_QUERY, self.search_project_memory)
+            native_specs, native_reads, web_names = native_tools(
+                general_local=general_local, selected_web=native_selected_web, exact_web=native_exact,
+                edit=native_edit, read_text=self.read_local_text,
+                read_memory=self.search_project_memory if self.memory is not None and self.share_memory else None,
+            )
+            specs.extend(native_specs)
+            registered_reads.update(native_reads)
             if project_link is not None:
                 registered_reads[PROJECT_LINK.function.name] = ReadTool(PROJECT_LINK, project_link, private=False)
             if skill_spec is not None:
@@ -1920,14 +1916,7 @@ class Worker:
             if self.task is not None:
                 restricted_specs.append(REPORT)
 
-            def contract(name):
-                entry = external.get(name) or memory_tools.get(name)
-                if entry:
-                    tool = entry[2]
-                    return tool.inputSchema, ("cursor",) if name in external and safe_read(tool) else ()
-                return None, ("cursor",) if name == process_tools.MANAGE else ()
-
-            catalog = TurnTools(specs, local_aliases, contract)
+            catalog = build_turn_catalog(specs, local_aliases, external=external, memory_tools=memory_tools)
             local_reads = {item.function.name for item in restricted_specs} | {RECALL.function.name}
             skill_scope = (local_reads if visibility else
                            local_reads | {name for name, entry in external.items() if safe_read(entry[2])})

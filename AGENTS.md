@@ -10,6 +10,7 @@
 ## Alcance y arquitectura
 
 - Consulta el `README.md`, en particular «Dónde buscar cuando quieras cambiar algo», para ubicar el código y verificar el comportamiento vigente.
+- Para diagnosticar un encargo, sigue el [mapa del código](docs/29-mapa-del-codigo.md). Desde la CLI, revisa `stonebot_cli.py` y `cli_turn_runner.py`. Para herramientas ausentes, empieza en `turn_catalog.py` y en el alcance que prepara `turn_worker.py`. Para herramientas ofrecidas que no se ejecutan, sigue `tool_loop.py` y el ejecutor correspondiente. Para problemas en el resultado presentado, revisa `turn_evidence.py` y `tool_execution.py`.
 - Mantén StoneBot como una aplicación de escritorio local para Windows, con Python y PySide6. Ollama es el proveedor local y los servicios en la nube son opcionales.
 - Mantén la lógica de conversación y ejecución de tareas separada de la ventana. Si cambias el ciclo de vida de la app, verifica que cerrar la ventana la oculte cuando la bandeja esté disponible y que «Salir» detenga el proceso.
 

@@ -191,6 +191,7 @@ def exercise(root, surface):
 
             results["cadena"] = profile.send(profile.session(), "Consulta la fuente paridad.", offered("locate", value="registro"),
                                               offered("read", value="folio-4"), reply("Importe observado: 31."),
+                                              reply("Importe observado: 31."),  # Revisión del cierre tras la lectura.
                                               folder_config=config)
             assert profile.network == [("locate", "registro"), ("read", "folio-4")]
             assert results["cadena"]["evidence"] == "observada" and not results["cadena"]["permissions"]
