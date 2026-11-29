@@ -263,17 +263,30 @@ def test_workspace_after_edit(root, pool):
     workspace.mkdir()
     program = workspace / "prueba.py"
     failure = 'print("antes")\nraise SystemExit(1)'
-    program.write_text(failure + "\n", encoding="utf-8")
+    note = "# Nota anterior del usuario\n"
+    program.write_text(note + failure + "\n", encoding="utf-8")
+    settings = workspace / "settings.txt"
+    settings.write_text("Preferencia del usuario\nreintentos=1\n", encoding="utf-8")
     command = {"programa": sys.executable, "argumentos": ["-B", str(program)], "espera_ms": 2000}
     worker, events, model = run(root, pool, "Lee, corrige y ejecuta la prueba del proyecto.",
         call("ejecutar_proceso", **command),
         call("ejecutar_proceso", **command, repetir_tras_editar=True),
         call("read_local_text", path=str(program)),
         call("edit_local_text", path=str(program), action="replace", old_text=failure, text='print("SB-WORKSPACE-OK")'),
+        call("read_local_text", path=str(settings)),
+        call("edit_local_text", path=str(settings), action="replace", old_text="reintentos=1", text="reintentos=2"),
         call("ejecutar_proceso", **command, repetir_tras_editar=True),
         reply("La prueba terminó."), workspace=workspace)
     assert "ejecutar_proceso" in model.requests[4]["tools"]
     assert "SB-WORKSPACE-OK" in events.result.text, (events.result, worker.execution.state["steps"])
+    assert program.read_text(encoding="utf-8").startswith(note)
+    assert settings.read_text(encoding="utf-8") == "Preferencia del usuario\nreintentos=2\n"
+    edit_messages = [message["content"] for message in model.requests[-1]["messages"]
+                     if isinstance(message, dict) and message.get("tool_name") == "edit_local_text"]
+    assert len(edit_messages) == 2 and all("Diff verificado de esta edición" in text for text in edit_messages)
+    _, label, patch = events.result.text.partition("**Cambios verificados de StoneBot en este encargo**")
+    assert label and "+++ b/prueba.py" in patch and "+++ b/settings.txt" in patch
+    assert "Nota anterior" not in patch and "Preferencia del usuario" not in patch
     launches = [step for step in worker.execution.state["steps"] if step["tool"] == "iniciar_proceso"]
     assert [json.loads(step["result"])["codigo"] for step in launches] == [1, 0]
     assert launches[0]["arguments"] == launches[1]["arguments"] and launches[1]["arguments"]["cwd"] == str(workspace)

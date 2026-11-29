@@ -82,7 +82,7 @@ from tool_loop import EndTurn, ToolLoop, ToolResult
 from turn_catalog import build_turn_catalog, native_tools
 from turn_budget import BudgetLimits, NO_PROGRESS, ProviderUnavailable, REPAIRS, TurnBudget, TurnLimit
 from turn_delivery import REPORT_FORMAT, report_draft, report_evidence, report_target
-from workspace import workspace_path
+from workspace import verified_edit_diff, verified_edit_report, workspace_path
 from turn_evidence import Evidence
 from turn_events import NullEvents, TurnEvents, TurnOutcome
 
@@ -244,6 +244,8 @@ class Worker:
                                             preserve=self.task is not None or self.budget.reason is not None,
                                             summarize_process=not effect_request(self.messages) and not effect_claim(text),
                                             recovered=recovered)
+            if self.workspace is not None and (edits := verified_edit_report(steps)):
+                text = "\n\n".join(part for part in (text, edits) if part)
             text = self.private_answer(text)
             outcome = (replace(outcome, partial_text=text) if outcome.kind == "cancelled"
                        else replace(outcome, text=text))
@@ -945,12 +947,15 @@ class Worker:
             return read_result(estado="error", mensaje="No pude abrir el archivo de texto.")
 
     async def edit_local_text(self, arguments, journal):
+        patch = ""
         try:
             path = workspace_path(self.workspace, arguments["path"])
             files = LocalFiles(load_file_settings())
             if arguments["action"] == "replace":
                 files = await self.authorize_local_files("read", path)
             path, original, updated = await asyncio.to_thread(native_files.prepare, files, arguments)
+            if self.workspace is not None and original != updated:
+                patch = await asyncio.to_thread(verified_edit_diff, self.workspace, path, original, updated)
         except (OSError, ValueError, IsolationError) as exc:
             return ToolResult(str(exc), reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
         if not await self.confirm_external("Archivos locales", "editar archivo de texto", arguments, local=True):
@@ -964,8 +969,13 @@ class Worker:
             return ToolResult("No pude confirmar la escritura. Comprueba el archivo antes de repetirla.",
                               reuse=False, status="sin confirmar")
         if self.workspace is not None:
-            journal.state["steps"][-1]["workspace_changed"] = original != updated
-        return ToolResult(f"Archivo guardado y verificado en {path}.", reuse=False, status="verificada en disco")
+            step = journal.state["steps"][-1]
+            step["workspace_changed"] = original != updated
+            if patch:
+                step["workspace_diff"] = patch
+        receipt = f"Archivo guardado y verificado en {path}."
+        model_content = f"{receipt}\nDiff verificado de esta edición:\n{patch}" if patch else None
+        return ToolResult(receipt, reuse=False, status="verificada en disco", model_content=model_content)
 
     async def refresh_project_file_reads(self):
         latest = {step["key"]: step for step in self.task["steps"]}
@@ -1390,7 +1400,10 @@ class Worker:
             if self.workspace is not None:
                 context += ("\nCarpeta de trabajo de la CLI: " + str(self.workspace) +
                             ". Usa esta carpeta para leer y editar archivos y como directorio de los comandos. "
-                            "Cuando el encargo incluya pruebas o un diff, obtén sus resultados con el ejecutor autorizado.")
+                            "Cuando el encargo incluya pruebas o un diff, obtén sus resultados con el ejecutor autorizado. "
+                            "Para explicar tus cambios, usa el diff verificado que devuelve edit_local_text. "
+                            "El resultado de git diff describe el estado del repositorio y puede incluir cambios previos. "
+                            "StoneBot mostrará las salidas verificadas. Resume los cambios con tus palabras.")
             if workspace:
                 context += ("\nÁmbito local del proyecto. La carpeta conserva sus permisos. Verifica el estado anterior "
                             "si el encargo lo pide. Datos: " + json.dumps(workspace, ensure_ascii=False))
