@@ -36,12 +36,13 @@ class TurnResult:
 
 
 class ChatSession:
-    def __init__(self, *, history, ai, memory=None, pool=None, automatic_titles=True):
+    def __init__(self, *, history, ai, memory=None, pool=None, automatic_titles=True, workspace=None):
         self.history = history
         self.ai = ai
         self.memory = memory
         self.pool = pool
         self.automatic_titles = automatic_titles
+        self.workspace = workspace
         self.messages = [{"role": "system", "content": SYSTEM}]
         self.chat_id = None
         self.project = None
@@ -153,7 +154,7 @@ class ChatSession:
             instructions = ""
             record("No se pudieron leer las instrucciones generales.")
         project_context = None
-        if self.project:
+        if self.project and self.workspace is None:
             project_context = {key: self.project[key] for key in ("id", "name", "description", "instructions", "folder")}
             project_context["continuity"] = self.project["continuity"][:6000]
         turn_messages[0]["content"] += operational_prompt(
@@ -171,6 +172,8 @@ class ChatSession:
                     scope = [self.ai.provider, self.ai.model, self.ai.cloud_memory,
                              self.project["id"] if self.project else None,
                              self.project["folder"] if self.project else None]
+                    if self.workspace is not None:
+                        scope.append(str(self.workspace))
                     execution = ChatExecution(origin, pending, history.save_execution,
                                               turn_messages[-1]["content"], scope)
                     execution.chat_id = chat_id
@@ -186,7 +189,7 @@ class ChatSession:
             task=task, save_task=save_task, completed_task=completed_task, project=project_context,
             execution=execution, save_continuity=history.save_continuity if history is not None else None,
             project_document_path=history.project_document_path if history is not None else None,
-            capture_memory=self.pending_edit is None, ai=self.ai, think=think,
+            capture_memory=self.pending_edit is None, ai=self.ai, think=think, workspace=self.workspace,
         ), warning)
 
     def complete_turn(self, outcome: TurnOutcome, worker=None) -> TurnResult:

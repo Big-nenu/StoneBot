@@ -14,6 +14,7 @@ from mcp_pool import McpPool
 from mcp_setup import is_setup_request
 from stonebot_engine.safety import configure_cli_profile
 from turn_worker import TASK_COMMANDS
+from workspace import open_workspace
 
 
 HELP = ("/ayuda, /chats, /abrir ID, /nuevo, /salir\n"
@@ -108,6 +109,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
     parser = argparse.ArgumentParser(description="StoneBot para terminal con Ollama local.")
     parser.add_argument("--chat", type=int, metavar="ID", help="abrir un chat del perfil de CLI")
     parser.add_argument("--model", type=model_name, metavar="MODELO", help="seleccionar el modelo para esta invocación")
+    parser.add_argument("--workspace", metavar="CARPETA", help="limitar las herramientas locales a esta carpeta de trabajo")
     parser.add_argument("--verbose", action="store_true", help="emitir una traza redactada en stderr")
     args = parser.parse_args(argv)
     stdin = sys.stdin if stdin is None else stdin
@@ -115,6 +117,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
     stderr = sys.stderr if stderr is None else stderr
     try:
         configure_cli_profile(os.getenv("STONEBOT_HOME"))
+        workspace = open_workspace(args.workspace) if args.workspace else None
         lock = acquire_conversation_lock()
         if lock is None:
             raise ValueError("El perfil de StoneBot CLI ya está en uso.")
@@ -124,7 +127,9 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
             pool = McpPool()
             try:
                 ai = AISettings("ollama", args.model or saved_model("ollama") or AISettings().model)
-                session = ChatSession(history=History(), ai=ai, pool=pool, automatic_titles=False)
+                session = ChatSession(history=History(), ai=ai, pool=pool, automatic_titles=False, workspace=workspace)
+                if workspace is not None:
+                    print(f"Carpeta de trabajo: {workspace}", file=stdout)
                 if args.chat is not None:
                     open_chat(session, args.chat, stdout)
                 prompt(session, stdin, stdout, stderr, verbose=args.verbose)

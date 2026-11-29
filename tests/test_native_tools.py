@@ -21,20 +21,25 @@ import native_web
 import process_tools
 
 
-def worker_for(root, pool, text):
+def worker_for(root, pool, text, *, workspace=None):
     journal = ChatExecution(1, None, lambda mid, version, state: version + 1, text, ["local"])
     journal.chat_id = 1
     return Worker([{"role": "system", "content": "Usa datos reales."}, {"role": "user", "content": text}],
-                  execution=journal, pool=pool)
+                  execution=journal, pool=pool, workspace=workspace)
 
 
-def run(root, pool, text, *responses, approve=True):
-    worker = worker_for(root, pool, text)
+def run(root, pool, text, *responses, approve=True, workspace=None):
+    worker = worker_for(root, pool, text, workspace=workspace)
     model = FakeModel(*responses)
     with patch("turn_worker.load_file_settings", return_value=FileSettings({"read": "allow"})):
         events = run_turn(worker, model, root / "perfil", approve=approve)
     assert events.result.kind == "finished", events.result
-    assert {"read_local_text", "edit_local_text", "web_search", "web_fetch", "ejecutar_proceso"} <= set(model.requests[0]["tools"])
+    tools = set(model.requests[0]["tools"])
+    assert {"read_local_text", "edit_local_text", "ejecutar_proceso"} <= tools
+    if workspace is None:
+        assert {"web_search", "web_fetch"} <= tools
+    else:
+        assert not {"web_search", "web_fetch", "descubrir_mcp"} & tools
     return worker, events, model
 
 
@@ -253,6 +258,32 @@ def test_delivery_from_verified_process(root, pool):
     assert [step["tool"] for step in worker.execution.state["steps"]] == ["iniciar_proceso", "edit_local_text"]
 
 
+def test_workspace_after_edit(root, pool):
+    workspace = root / "proyecto"
+    workspace.mkdir()
+    program = workspace / "prueba.py"
+    program.write_text('print("antes")\n', encoding="utf-8")
+    worker, events, model = run(root, pool, "Lee, corrige y ejecuta la prueba del proyecto.",
+        call("read_local_text", path=str(program)),
+        call("edit_local_text", path=str(program), action="replace", old_text='print("antes")', text='print("SB-WORKSPACE-OK")'),
+        call("ejecutar_proceso", programa=sys.executable, argumentos=["-B", str(program)], espera_ms=2000),
+        reply("La prueba terminó."), workspace=workspace)
+    assert "ejecutar_proceso" in model.requests[2]["tools"]
+    assert "SB-WORKSPACE-OK" in events.result.text, (events.result, worker.execution.state["steps"])
+    assert worker.execution.state["steps"][-1]["arguments"]["cwd"] == str(workspace)
+
+    outside = root / "fuera.txt"
+    outside.write_text("Fuera del proyecto", encoding="utf-8")
+    worker, events, _ = run(root, pool, "Prueba rutas fuera del proyecto.",
+        call("read_local_text", path=str(outside)),
+        call("edit_local_text", path=str(outside), action="replace", old_text="Fuera", text="Cambiado"),
+        call("ejecutar_proceso", programa=sys.executable, argumentos=["-B", str(program)], cwd=str(root)),
+        reply("Las rutas están fuera del proyecto."), workspace=workspace)
+    assert outside.read_text(encoding="utf-8") == "Fuera del proyecto"
+    assert all(step["tool"] != "iniciar_proceso" for step in worker.execution.state["steps"])
+    assert not events.select("mcp_confirmation")
+
+
 def test_powershell(root):
     action, command, wait = process_tools.translate(process_tools.EXECUTE,
         {"programa": "powershell", "argumentos": ["-NoProfile", "-NonInteractive", "-Command", "Write-Output 'SB-NATIVE-OK'"],
@@ -287,6 +318,8 @@ if __name__ == "__main__":
             print("PASS entrega separada con lecturas locales, cálculo, denegación y datos insuficientes")
             test_delivery_from_verified_process(root, pool)
             print("PASS entrega separada desde la salida de un proceso real")
+            test_workspace_after_edit(root, pool)
+            print("PASS lectura, edición y ejecución en la carpeta elegida y rechazo fuera de ella")
             test_powershell(root)
             print("PASS PowerShell real con alias y directorio por defecto")
     finally:

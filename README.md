@@ -195,6 +195,14 @@ python -B stonebot_cli.py --model nemotron-3.5-bolt:e4b
 python -B stonebot_cli.py --chat 1 --verbose
 ```
 
+Para trabajar en un repositorio desde la CLI, elige su carpeta explícitamente:
+
+```powershell
+python -B stonebot_cli.py --workspace 'C:\ruta\proyecto' --model nemotron-3.5-bolt:e4b --verbose
+```
+
+En esta sesión, las herramientas de archivos comprueban que las rutas pertenezcan a la carpeta elegida. Después de leer o editar, StoneBot conserva la terminal para ejecutar pruebas y consultar un diff. Cada lanzamiento requiere confirmación del ejecutable y sus argumentos, y su directorio de trabajo debe quedar dentro del proyecto. Los procesos autorizados conservan los permisos de tu cuenta de Windows y pueden acceder a otros recursos. El catálogo de este modo se limita a herramientas locales. El diario conserva la carpeta como parte del alcance del encargo.
+
 Usa un identificador de modelo instalado en Ollama. `--model` selecciona el modelo durante esa invocación. La selección dura hasta salir y el diario vincula cada ejecución al modelo con el que empezó. `--verbose` emite JSON por línea a stderr con rondas, herramientas ofrecidas, llamadas propuestas, estructura de argumentos y resultados, y motivos de cierre. El texto libre de las herramientas, rutas y credenciales quedan ocultos en la traza. Para un diagnóstico interactivo, puedes redirigir stderr a un archivo, teniendo en cuenta que los avisos y las solicitudes de permiso usan ese mismo canal.
 
 La traza también registra la selección y el descubrimiento de servidores MCP, las exclusiones de herramientas y la decisión de permiso vinculada a la petición. Para Ollama distingue el contexto máximo, configurado, solicitado y observado, además de los tokens de entrada y salida cuando el proveedor los informa. El evaluador de la CLI usa perfiles sintéticos y califica hechos comprobables a partir de JSONL. [Instrumentación y evaluación](docs/08-instrumentacion-evaluacion-agentica.md)

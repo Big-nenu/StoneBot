@@ -82,6 +82,7 @@ from tool_loop import EndTurn, ToolLoop, ToolResult
 from turn_catalog import build_turn_catalog, native_tools
 from turn_budget import BudgetLimits, NO_PROGRESS, ProviderUnavailable, REPAIRS, TurnBudget, TurnLimit
 from turn_delivery import REPORT_FORMAT, report_draft, report_evidence, report_target
+from workspace import workspace_path
 from turn_evidence import Evidence
 from turn_events import NullEvents, TurnEvents, TurnOutcome
 
@@ -157,7 +158,7 @@ class Worker:
     def __init__(self, messages, pool=None, *, identity_enabled=False, memory=None, task=None, save_task=None,
                  completed_task=None, project=None, save_continuity=None, project_document_path=None, think=None,
                  capture_memory=False, ai=None, execution=None, events: TurnEvents | None = None, trace=None,
-                 budget_limits=None):
+                 budget_limits=None, workspace=None):
         self.events = events if events is not None else NullEvents()
         self.trace = trace
         self.trace_reason = "respuesta"
@@ -178,6 +179,8 @@ class Worker:
         self.execution = execution
         self.completed_task = completed_task
         self.project = project
+        self.workspace = workspace
+        self.file_project = {"folder": str(workspace)} if workspace is not None else project
         self.save_continuity = save_continuity
         self.project_document_path = project_document_path
         self.think = think
@@ -871,7 +874,7 @@ class Worker:
         return context
 
     async def authorize_local_files(self, operation, path, **scope):
-        path = local_path(path)
+        path = workspace_path(self.workspace, path)
         files = LocalFiles(load_file_settings())
         files.check(path)
         mode = files.mode(operation)
@@ -943,7 +946,7 @@ class Worker:
 
     async def edit_local_text(self, arguments, journal):
         try:
-            path = local_path(arguments["path"])
+            path = workspace_path(self.workspace, arguments["path"])
             files = LocalFiles(load_file_settings())
             if arguments["action"] == "replace":
                 files = await self.authorize_local_files("read", path)
@@ -1049,7 +1052,7 @@ class Worker:
 
     async def inspect_local_files(self, arguments):
         try:
-            request = local_file_request(arguments, self.project)
+            request = local_file_request(arguments, self.file_project)
             files = await self.authorize_file_request(request)
             evidence = await asyncio.to_thread(inspect_path, files, request, self.check_pause)
             self.check_pause()
@@ -1072,7 +1075,7 @@ class Worker:
 
     async def rank_local_files(self, arguments):
         try:
-            folder = resolve_target(arguments.get("target"), self.project)
+            folder = resolve_target(arguments.get("target"), self.file_project)
             count = arguments.get("limit", 5)
             recursive = arguments.get("recursive", True)
             hidden = arguments.get("exclude_hidden")
@@ -1382,6 +1385,10 @@ class Worker:
                      if self.project and self.project.get(field)}
         if messages and messages[0]["role"] == "system" and not self.ai.cloud and await self.verify_local_ollama():
             context = local_environment_prompt()
+            if self.workspace is not None:
+                context += ("\nCarpeta de trabajo de la CLI: " + str(self.workspace) +
+                            ". Usa esta carpeta para leer y editar archivos y como directorio de los comandos. "
+                            "Cuando el encargo incluya pruebas o un diff, obtén sus resultados con el ejecutor autorizado.")
             if workspace:
                 context += ("\nÁmbito local del proyecto. La carpeta conserva sus permisos. Verifica el estado anterior "
                             "si el encargo lo pide. Datos: " + json.dumps(workspace, ensure_ascii=False))
@@ -1470,12 +1477,12 @@ class Worker:
                 return RESULT_HEADER + str(exc)
             if native:
                 return await self.run_local_files(native)
-        local_read = ordinary_turn and uses_mcp(user_text) and (
+        local_read = self.workspace is None and ordinary_turn and uses_mcp(user_text) and (
             source == "archivos" or requests_local_read(messages))
         web_link = None
-        if source == "enlace":
+        if self.workspace is None and source == "enlace":
             web_link = referenced_web_link(messages) or ""
-        elif ordinary_turn and source is None and not local_read:
+        elif self.workspace is None and ordinary_turn and source is None and not local_read:
             web_link = requested_web_link(messages)
         if web_link == "":
             return "¿Qué enlace quieres que abra? Pásamelo para consultar la página correcta."
@@ -1485,14 +1492,15 @@ class Worker:
         # especiales conservan sus límites de privacidad y alcance.
         general_local = (ordinary_turn and source is None and not self.ai.cloud
                          and isinstance(self.pool, McpPool)
-                         and not (local_read or web_tools_only or explicit_memory or uses_mcp(user_text))
+                         and (self.workspace is not None or not (local_read or web_tools_only or explicit_memory or uses_mcp(user_text)))
                          and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
                          and not (self.private_read or self.read_sw_activity)
                          and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
                          and await self.verify_local_ollama())
         task_files = self.task is not None and not uses_mcp(self.task["objective"])
         offer_local_files = not self.ai.cloud and (attachment_context or task_files or (
-            ordinary_turn and not web_tools_only and source in (None, "memoria", "archivos") and not uses_mcp(user_text)
+            ordinary_turn and not web_tools_only and source in (None, "memoria", "archivos")
+            and (self.workspace is not None or not uses_mcp(user_text))
         ))
         if task_input is not None:
             current, latest, folder = task_input
@@ -1521,15 +1529,16 @@ class Worker:
         specs = [REPORT] if self.task is not None else [EXPERIENCES_TOOL]
         if save_request or attachment_context:
             specs = []
-        external_requested = (bool(web_link) or self.task is not None or learn or
+        external_requested = self.workspace is None and (bool(web_link) or self.task is not None or learn or
                               bool(save_request and "markdown" in pending and save_request["target"]) or
                               local_read or source in ("web", "mcp") or
                               (ordinary_turn and source is None and not general_local and requests_external_tools(messages)))
         if ordinary_turn and external_requested:
             self.used_external_source = True
-        memory_requested = ordinary_turn and not external_requested and (
+        memory_requested = self.workspace is None and ordinary_turn and not external_requested and (
             source == "memoria" or bool(messages and requests_memory(messages[-1]["content"])))
-        can_select_source = ordinary_turn and source is None and not general_local and not external_requested and not memory_requested
+        can_select_source = (self.workspace is None and ordinary_turn and source is None and not general_local
+                             and not external_requested and not memory_requested)
         if can_select_source:
             specs.append(SELECT_SOURCE)
         saved_project_reads = self.task is not None and "project_read_project_id" in self.task
@@ -1598,14 +1607,15 @@ class Worker:
         used_mcp = False
         active_servers = False
         discovery_setting = os.getenv("STONEBOT_DISCOVER_MCP")
-        discover_mcp = ((discovery_setting == "1" or (general_local and discovery_setting != "0")) and ordinary_turn
+        discover_mcp = (self.workspace is None and ordinary_turn
+                        and (discovery_setting == "1" or (general_local and discovery_setting != "0"))
                         and not self.ai.cloud and not self.private_read and not self.read_sw_activity
                         and not local_read and not web_tools_only and not memory_requested
                         and not (self.project and (self.project.get("folder") or self.project.get("continuity")))
                         and not (self.execution and self.execution.resumed and self.execution.state.get("protected"))
                         and source in (None, "mcp") and isinstance(self.pool, McpPool))
         try:
-            configured = load_servers() if external_requested or discover_mcp or self.trace else {}
+            configured = load_servers() if self.workspace is None and (external_requested or discover_mcp or self.trace) else {}
         except (ValueError, OSError, RuntimeError):
             configured = {}
             if external_requested:
@@ -1904,6 +1914,8 @@ class Worker:
             cached_summary = self.execution.summary if self.execution else None
             summary_scope = [self.ai.provider, self.ai.model, self.share_memory,
                              self.project.get("id") if self.project else None]
+            if self.workspace is not None:
+                summary_scope.append(str(self.workspace))
             skill_loaded = False
             if self.task is not None:
                 self.check_pause()
@@ -1932,6 +1944,8 @@ class Worker:
                 private_scope.add(native_files.EDIT.function.name)
             if ordinary_turn and not self.ai.cloud and not external_requested and EXPERIENCES_TOOL in specs:
                 private_scope.add(query_experiences.__name__)
+            if self.workspace is not None:
+                private_scope.update(tool.function.name for tool in process_specs)
             process_scope = private_scope | {tool.function.name for tool in process_specs}
             memory_scope = private_scope | set(memory_tools)
             retry_requests = set()
@@ -1982,6 +1996,8 @@ class Worker:
                 limit_tools(journal.state["tool_boundary"])
                 if any(step["tool"] == local_skills.LOAD_SKILL for step in journal.state["steps"]):
                     limit_tools(skill_scope)
+            if self.workspace is not None:
+                limit_tools(private_scope)
             if attachment_context:
                 limit_tools(private_scope)
             elif registered_read_started and not (journal and journal.resumed and "tool_boundary" in journal.state):
@@ -2821,7 +2837,9 @@ class Worker:
                 if name not in process_tools.INTERFACE:
                     return name, arguments
                 try:
-                    action, fields, wait = process_tools.translate(name, arguments, self.project)
+                    action, fields, wait = process_tools.translate(name, arguments, self.file_project)
+                    if action == process_tools.START and self.workspace is not None:
+                        workspace_path(self.workspace, fields["cwd"])
                 except (OSError, ValueError, RuntimeError) as exc:
                     detail = str(exc) if type(exc) is ValueError else "El programa o directorio no es accesible."
                     return name, ToolResult(detail, reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
