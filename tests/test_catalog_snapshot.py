@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from mcp.types import Tool as McpTool
 
 from ai_provider import AISettings
+from local_files import FileSettings
 from engine_harness import FakeModel, call, reply
 from local_skills import LOAD_SKILL, Skill
 from mcp_pool import McpPool
@@ -74,6 +75,7 @@ async def observe(text, *, worker=None, local=True, env=None, skills=None, serve
     worker.local_ollama = local
     model = FakeModel(*script, reply("Listo."))
     with (patch.dict(os.environ, env or {"STONEBOT_DISCOVER_MCP": ""}, clear=False),
+          patch("turn_worker.load_file_settings", return_value=FileSettings({"read": "allow"})),
           patch("turn_worker.load_servers", return_value=servers if servers is not None else {"sierra": SERVER})):
         await worker.chat_with_tools(SimpleNamespace(chat=model.chat), [dict(SYSTEM), {"role": "user", "content": text}],
                                      skills or {}, **turn)
@@ -85,6 +87,8 @@ async def scenarios(tmp):
     skill_file = tmp / "SKILL.md"
     skill_file.write_text("---\nname: demo\ndescription: Demo\n---\nCuerpo de la Skill.", encoding="utf-8")
     skills = {"demo": Skill("demo", "Demo", skill_file)}
+    note = tmp / "nota.txt"
+    note.write_text("Nota privada.", encoding="utf-8")
     cloud = AISettings("openrouter", "simulado")
     private = make_worker()
     private.private_read = True
@@ -115,6 +119,8 @@ async def scenarios(tmp):
     await run("fuente_memoria", "Qué sabes de mí.", source="memoria", worker=make_worker(memory=True))
     await run("fuente_archivos", "Revisa mis archivos.", source="archivos")
     await run("aprender", "Usa echo del servidor demo.", learn=True)
+    await run("tras_leer_datos_privados", "Lee mi nota y busca contexto.",
+              script=[call("read_local_text", path=str(note))])
     await run("tras_cargar_skill", "Aplica la Skill demo.", skills=skills, script=[call(LOAD_SKILL, name="demo")])
     return out
 

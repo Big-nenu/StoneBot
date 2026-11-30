@@ -1960,9 +1960,9 @@ class Worker:
                 private_scope.add(native_files.EDIT.function.name)
             if native_exact:
                 private_scope.add(native_web.FETCH.function.name)
-            skill_scope = private_scope.copy()
-            if not visibility:
-                skill_scope.update(name for name, entry in external.items() if safe_read(entry[2]))
+            if general_local and self.workspace is None:
+                # La web sigue ofrecida tras leer datos privados: cada uso pide permiso y muestra el destino.
+                private_scope.update(web_names)
             private_scope.update(delivery_tools)
             if ordinary_turn and not self.ai.cloud and not external_requested and EXPERIENCES_TOOL in specs:
                 private_scope.add(query_experiences.__name__)
@@ -2016,8 +2016,6 @@ class Worker:
 
             if journal and journal.resumed and "tool_boundary" in journal.state:
                 limit_tools(journal.state["tool_boundary"])
-                if any(step["tool"] == local_skills.LOAD_SKILL for step in journal.state["steps"]):
-                    limit_tools(skill_scope)
             if self.workspace is not None:
                 limit_tools(private_scope)
             if attachment_context:
@@ -2434,7 +2432,6 @@ class Worker:
             async def execute_skill(name, arguments):
                 nonlocal skill_loaded
                 skill_loaded = True
-                limit_tools(skill_scope)
                 result = self.load_turn_skill(arguments, skills)
                 return ToolResult(result, status="error de lectura" if json.loads(result).get("estado") == "error"
                                   else "respuesta recibida")
@@ -2802,11 +2799,13 @@ class Worker:
                         return ToolResult("Usa exactamente el enlace indicado por el usuario.",
                                           reuse=False, status="sin ejecutar", code="ARGUMENTOS_INVALIDOS")
                     arguments = {"url": web_link}
-                if (self.ai.cloud or not await self.verify_local_ollama()
-                        or (self.private_read or self.read_sw_activity) and not native_exact):
-                    return ToolResult("La consulta web no está disponible tras acceder a datos privados.",
+                if self.ai.cloud or not await self.verify_local_ollama():
+                    return ToolResult("La consulta web solo está disponible con Ollama local.",
                                       reuse=False, status="sin ejecutar", code="DESTINO_BLOQUEADO")
-                if not await self.confirm_external("Web pública", name, arguments, local=True):
+                after_private = (self.private_read or self.read_sw_activity) and not native_exact
+                destination = ("Web pública (después de leer datos privados: revisa que no incluya información privada)"
+                               if after_private else "Web pública")
+                if not await self.confirm_external(destination, name, arguments, local=True):
                     return ToolResult("La consulta web no fue autorizada.", reuse=False, status="sin ejecutar",
                                       code="OPERACION_DENEGADA")
                 self.check_pause()
@@ -2975,8 +2974,6 @@ class Worker:
                     limit_tools(process_scope)
                 elif name == native_files.EDIT.function.name:
                     limit_tools(private_scope)
-                elif name == local_skills.LOAD_SKILL:
-                    limit_tools(skill_scope)
                 previous = journal.repeated_effect(name, arguments) if not read else None
                 if repeat and (not previous or not process_tools.repeat_after_workspace_edit(journal, previous)):
                     return ToolResult("Solo se puede repetir un comando terminado en este turno tras verificar una edición posterior.",

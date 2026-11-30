@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -53,7 +53,7 @@ def test_local(root, pool):
         reply("El archivo quedó actualizado."))
     assert file.read_bytes() == b"\xef\xbb\xbfUno\r\nTres\r\n", events.result
     assert worker.execution.state["steps"][-1]["status"] == "verificada en disco"
-    assert "web_search" not in model.requests[1]["tools"] and "edit_local_text" in model.requests[1]["tools"]
+    assert {"web_search", "edit_local_text"} <= set(model.requests[1]["tools"])
 
     other = root / "nuevo.txt"
     worker, events, _ = run(root, pool, "Crea un archivo de prueba.",
@@ -97,9 +97,12 @@ def test_web(root, pool):
         batch = SimpleNamespace(message=Message(role="assistant", tool_calls=[
             {"function": {"name": "read_local_text", "arguments": {"path": str(file)}}},
             {"function": {"name": "web_search", "arguments": {"query": "datos privados"}}}]))
-        _, _, model = run(root, pool, "Lee este archivo.", batch, reply("Leí el archivo."))
+        _, _, model = run(root, pool, "Lee este archivo.", batch, reply("Leí el archivo."), approve=False)
         search.assert_not_called()
-        assert "web_search" not in model.requests[-1]["tools"]
+        with patch.object(Worker, "confirm_external", new=AsyncMock(return_value=True)) as confirm:
+            run(root, pool, "Lee este archivo.", batch, reply("Leí el archivo."), reply("Leí el archivo."))
+        search.assert_called_once_with("datos privados")
+        assert confirm.call_args.args[0].startswith("Web pública (después de leer datos privados")
 
     with patch("native_web.socket.getaddrinfo", return_value=[(None, None, None, None, ("127.0.0.1", 443))]):
         try:
@@ -211,7 +214,7 @@ def test_save_after_draft_without_mcp(root, pool):
         assert {"calculate", "edit_local_text"} <= set(review["tools"])
         assert any(isinstance(message, dict) and message.get("role") == "tool"
                    and "subtract(18, 13) = 5" in message["content"] for message in model.requests[4]["messages"])
-        assert not {"web_search", "ejecutar_proceso", "descubrir_mcp"}.intersection(review["tools"])
+        assert not {"ejecutar_proceso", "descubrir_mcp"}.intersection(review["tools"])
         assert target.exists() == approve
         assert worker.execution.state["steps"][-1]["status"] == ("verificada en disco" if approve else "sin ejecutar")
         if approve:

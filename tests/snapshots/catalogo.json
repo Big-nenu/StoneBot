@@ -325,8 +325,49 @@
      "iniciar_tarea"
     ],
     "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
      "calculate",
      "load_skill",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
+ "tras_leer_datos_privados": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "read_local_text",
+     "inspect_local_files",
+     "rank_local_files",
+     "mcp_sierra_consultar_#"
+    ]
+   },
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "web_fetch",
+     "web_search",
+     "calculate",
      "read_local_text",
      "inspect_local_files",
      "rank_local_files"

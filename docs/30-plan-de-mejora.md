@@ -23,7 +23,7 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 |---|---|---|
 | 0 | Orientación y línea base | [x] Hecho (29 nov 2026). Línea base: 39/41 suites; 2 regresiones respecto a `main`. |
 | 1 | Red de seguridad y registro único de capacidades | [x] Hecho (29 nov 2026): regresiones corregidas, instantánea del catálogo y `turn_route.py`. El registro de herramientas queda pendiente. |
-| 2 | Privacidad como permiso, no como poda | [ ] |
+| 2 | Privacidad como permiso, no como poda | [x] Hecho (29 nov 2026): las Skills no recortan el catálogo y la web sigue con permiso tras datos privados. |
 | 3 | Contexto personal al inicio del turno | [ ] |
 | 4 | Presupuesto por progreso y «continuar» | [ ] |
 | 5 | Evaluación de asistente y Skills personales | [ ] |
@@ -86,6 +86,13 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 **Criterio de cierre:** el encargo «lee un archivo, busca contexto en la web y guarda un informe» se completa con una confirmación. Los casos de seguridad de 5.8 siguen en verde.
 
 ---
+
+**Resultado (29 nov 2026)**
+- **Cargar una Skill ya no recorta el catálogo.** Antes pasaba de 11 a 5 herramientas. Ahora conserva web, `descubrir_mcp`, `iniciar_tarea` y los accesos a MCP. Se mantiene que, con una Skill cargada, las herramientas MCP con efectos no se ejecutan (`skill_loaded and not safe_read`).
+- **La web sigue ofrecida después de leer datos privados** (en el chat local general; no en la carpeta de trabajo de la CLI). Se quitó el bloqueo duro de `execute_native_web`. La confirmación por uso ya existía y ahora indica «Web pública (después de leer datos privados: revisa que no incluya información privada)».
+- **Se mantuvo:** tras datos privados siguen fuera `descubrir_mcp`, `iniciar_tarea`, los accesos MCP y los procesos; la poda en operación denegada; y el bloqueo de la web en la nube o con Ollama sin verificar.
+- **No se tocó:** la poda de procesos tras editar un archivo. Evita «editar un script y ejecutarlo» en el mismo turno.
+- Pruebas actualizadas: `tests/test_native_tools.py` (cuatro aserciones que codificaban la regla anterior) y la instantánea (escenarios nuevos `tras_leer_datos_privados` y `tras_cargar_skill`).
 
 ## Plan 3 · Contexto personal al inicio del turno
 

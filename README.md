@@ -13,6 +13,11 @@ StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con
 - [Estado actual](docs/00-estado-actual.md): qué existe, dónde está, qué falta y reglas de trabajo. Es el punto de partida para cualquier agente o colaborador.
 - [Plan de mejora](docs/30-plan-de-mejora.md): los planes 0 a 5 para convertir a StoneBot en asistente de uso diario, con su estado.
 
+Cambios recientes de arquitectura:
+
+- **Enrutamiento explícito (`turn_route.py`).** Las decisiones de qué familias de capacidades entran en un turno son una función pura, probada en tabla. `tests/test_catalog_snapshot.py` fija qué herramientas ve el modelo en 22 escenarios; para aceptar un cambio deliberado, regenera con `STONEBOT_UPDATE_SNAPSHOT=1`.
+- **Privacidad como permiso.** Cargar una Skill ya no quita herramientas al modelo. Tras leer datos privados, la búsqueda y lectura web siguen disponibles, y cada uso pide confirmación indicando que viene después de leer datos privados.
+
 ## Principios
 
 - **Primero razonamiento; después apariencia y cuerpo.**
