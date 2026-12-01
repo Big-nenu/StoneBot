@@ -15,8 +15,9 @@ StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con
 
 Cambios recientes de arquitectura:
 
-- **Enrutamiento explícito (`turn_route.py`).** Las decisiones de qué familias de capacidades entran en un turno son una función pura, probada en tabla. `tests/test_catalog_snapshot.py` fija qué herramientas ve el modelo en 22 escenarios; para aceptar un cambio deliberado, regenera con `STONEBOT_UPDATE_SNAPSHOT=1`.
+- **Enrutamiento explícito (`turn_route.py`).** Las decisiones de qué familias de capacidades entran en un turno son una función pura, probada en tabla. `tests/test_catalog_snapshot.py` fija qué herramientas ve el modelo en 23 escenarios; para aceptar un cambio deliberado, regenera con `STONEBOT_UPDATE_SNAPSHOT=1`.
 - **Privacidad como permiso.** Cargar una Skill ya no quita herramientas al modelo. Tras leer datos privados, la búsqueda y lectura web siguen disponibles, y cada uso pide confirmación indicando que viene después de leer datos privados.
+- **Contexto personal al iniciar el turno.** Cada turno de chat normal empieza con el resumen de StoneWave (`get_context`, hasta 2400 caracteres), tratado como datos y no como instrucciones. Si StoneWave falla o tarda más de 8 s, el turno sigue sin él. Se apaga con `STONEBOT_PERSONAL_CONTEXT=0`.
 
 ## Principios
 

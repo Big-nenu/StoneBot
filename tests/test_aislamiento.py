@@ -144,7 +144,8 @@ def test_enlaces_duros_o_simbolicos_a_la_memoria_personal_se_detectan():
 
 def test_el_codigo_no_menciona_rutas_ni_variables_de_la_memoria_personal():
     patrones = [r"['\"]\.stonewave", r"Projects.{0,8}StoneWave", r"['\"]STONEWAVE_", r"\.memholografic", r"['\"]MEMHOLOGRAFIC_"]
-    permitidos = {"safety.py", "test_aislamiento.py", "stonewave_memory.py", "test_stonewave_memory.py"}
+    permitidos = {"safety.py", "test_aislamiento.py", "stonewave_memory.py", "test_stonewave_memory.py",
+                  "test_personal_context.py"}
     malos = []
     for f in ROOT.rglob("*.py"):
         if f.name in permitidos or f.name.startswith(".tmp_") or ".git" in f.parts or "__pycache__" in f.parts:
@@ -264,7 +265,8 @@ def test_worker_usa_stonewave_sin_abrir_la_base_local():
         assert "Guardada en StoneWave" in asyncio.run(turn(f"Recuerda que {remembered}"))
         assert asyncio.run(turn("¿Qué recuerdas del telescopio?")) == remembered
         assert asyncio.run(turn("Cuéntame un chiste.")) == "Hablemos de otra cosa."
-        memory.call.assert_not_awaited()
+        # Solo el resumen inicial del Plan 3 (get_context); ninguna otra consulta a StoneWave.
+        assert [call.args[0] for call in memory.call.await_args_list] == ["get_context"]
         assert remote.call_tool.await_count == 2
         remote.call_tool.assert_any_await("inject_memory", {"content": remembered})
         remote.call_tool.assert_any_await("query_memory", {"text": "telescopio"})

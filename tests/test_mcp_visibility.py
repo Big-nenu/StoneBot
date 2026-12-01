@@ -164,7 +164,9 @@ async def test_default_local_catalog():
                     assert len(calls) == (1 if question == "Hola." else 2)
                 assert session.call_tool.await_count == 2
                 memory.entries.assert_not_awaited()
-                memory.call.assert_not_awaited()
+                # Solo el resumen inicial del Plan 3; ninguna otra consulta a StoneWave.
+                assert {call.args[0] for call in memory.call.await_args_list} == {"get_context"}
+                memory.call.reset_mock()
 
                 messages = [MESSAGES[0], {"role": "user", "content": "¿Y qué habíamos acordado antes?"}]
                 worker = Worker(messages, pool=pool, memory=memory)
@@ -185,7 +187,7 @@ async def test_default_local_catalog():
 
                 assert await worker.chat_with_tools(SimpleNamespace(chat=private_chat), list(messages), {}) == "Recuerdo consultado."
                 assert worker.private_read
-                memory.call.assert_awaited_once_with("query_memory", text="acuerdo")
+                memory.call.assert_awaited_with("query_memory", text="acuerdo")
                 assert session.call_tool.await_count == 2
     finally:
         pool.close()

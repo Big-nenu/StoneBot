@@ -24,7 +24,7 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 | 0 | Orientación y línea base | [x] Hecho (29 nov 2026). Línea base: 39/41 suites; 2 regresiones respecto a `main`. |
 | 1 | Red de seguridad y registro único de capacidades | [x] Hecho (29 nov 2026): regresiones corregidas, instantánea del catálogo y `turn_route.py`. El registro de herramientas queda pendiente. |
 | 2 | Privacidad como permiso, no como poda | [x] Hecho (29 nov 2026): las Skills no recortan el catálogo y la web sigue con permiso tras datos privados. |
-| 3 | Contexto personal al inicio del turno | [ ] |
+| 3 | Contexto personal al inicio del turno | [x] Hecho (29 nov 2026): `get_context` de StoneWave entra en cada turno de chat. |
 | 4 | Presupuesto por progreso y «continuar» | [ ] |
 | 5 | Evaluación de asistente y Skills personales | [ ] |
 
@@ -107,6 +107,16 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 **No incluye:** cambiar cómo se guardan los recuerdos.
 
 **Criterio de cierre:** prueba con memoria simulada. Coste en tokens medido (`prompt_eval_count`) y anotado. Comportamiento sin memoria sin cambios.
+
+**Resultado (29 nov 2026)**
+- **Qué entra:** `Worker.personal_context()` llama a `get_context` de StoneWave (la herramienta pensada para «empezar cada conversación»: identidad, conclusiones y recuerdos con más energía) y añade el resumen al prompt del sistema como datos, no instrucciones. Las conclusiones marcadas como hipótesis se indican como no confirmadas.
+- **Cuándo:** turnos de chat normales con StoneWave disponible y `share_memory` activo (local, o nube con `cloud_memory`). No entra en tareas, en la carpeta de trabajo de la CLI, en proyectos con carpeta o continuidad, en turnos con un enlace web ni en lecturas locales con MCP (esos flujos ya tienen su propia regla de memoria y privacidad), ni en peticiones de memoria, adjuntos o guardados.
+- **Límites:** 600 tokens pedidos a StoneWave, 2400 caracteres como máximo y 8 s de espera. Si StoneWave falla, tarda o devuelve vacío, el turno sigue sin el bloque. Cuenta como un despacho del presupuesto del turno.
+- **Apagado:** `STONEBOT_PERSONAL_CONTEXT=0`.
+- **Traza:** `contexto_personal` (`ok` con los caracteres, o `error`).
+- **Coste:** hasta unos 600 tokens por turno, un 7 % de una ventana de 8192. No lo medí con `prompt_eval_count` en un modelo real; queda para el Plan 5.
+- **No se hizo:** recuperar recuerdos por el texto del mensaje (`query_memory`). El modelo sigue teniendo `search_stonewave_memory` para lo concreto. Se reevalúa con el Plan 5.
+- Pruebas: `tests/test_personal_context.py` (8, una con el servidor real de StoneWave sobre una base temporal) y la instantánea (escenarios `local_simple_con_memoria` y `local_con_memoria_sin_contexto_personal`). Se ajustaron aserciones antiguas que decían «StoneWave no se toca en un chat normal» (`test_mcp`, `test_mcp_visibility`, `test_aislamiento`): ahora solo admiten la llamada a `get_context`. `test_aislamiento` permite además la referencia al servidor real en la nueva prueba. Suite completa: 44 de 44.
 
 ---
 

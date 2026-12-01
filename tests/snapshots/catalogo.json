@@ -95,6 +95,30 @@
    }
   ]
  },
+ "local_con_memoria_sin_contexto_personal": {
+  "rondas": [
+   {
+    "directivas": [
+     "iniciar_tarea"
+    ],
+    "herramientas": [
+     "query_experiences",
+     "iniciar_tarea",
+     "descubrir_mcp",
+     "web_fetch",
+     "web_search",
+     "calculate",
+     "read_local_text",
+     "search_stonewave_memory",
+     "inspect_local_files",
+     "rank_local_files",
+     "recent_notes",
+     "dream_activity",
+     "mcp_sierra_consultar_#"
+    ]
+   }
+  ]
+ },
  "local_con_skills": {
   "rondas": [
    {
@@ -173,7 +197,9 @@
   "rondas": [
    {
     "directivas": [
-     "iniciar_tarea"
+     "contexto_personal",
+     "iniciar_tarea",
+     "memoria"
     ],
     "herramientas": [
      "query_experiences",

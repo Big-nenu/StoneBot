@@ -37,6 +37,7 @@ MARKERS = {
     "elegir_fuente": "elegir_fuente",
     "memoria_desactivada": "memoria personal está desactivada",
     "memoria": "StoneWave",
+    "contexto_personal": "Memoria personal de StoneWave (datos",
 }
 
 
@@ -66,7 +67,8 @@ def directives(request):
 
 def make_worker(*, with_pool=True, memory=False, **kwargs):
     return Worker([], pool=pool() if with_pool else None, save_task=lambda *a, **k: None,
-                  memory=SimpleNamespace(entries=AsyncMock(return_value={}), call=AsyncMock()) if memory else None,
+                  memory=SimpleNamespace(entries=AsyncMock(return_value={}),
+                                         call=AsyncMock(return_value="Identidad: Luis. [ID 1]")) if memory else None,
                   **kwargs)
 
 
@@ -100,6 +102,8 @@ async def scenarios(tmp):
     hello = "Hola, ¿cómo estás?"
     await run("local_simple", hello)
     await run("local_simple_con_memoria", hello, worker=make_worker(memory=True))
+    await run("local_con_memoria_sin_contexto_personal", hello, worker=make_worker(memory=True),
+              env={"STONEBOT_DISCOVER_MCP": "", "STONEBOT_PERSONAL_CONTEXT": "0"})
     await run("local_sin_pool", hello, worker=make_worker(with_pool=False))
     await run("local_sin_descubrimiento", hello, env={"STONEBOT_DISCOVER_MCP": "0"})
     await run("local_sin_verificar", hello, local=False)

@@ -30,6 +30,7 @@ Antes de proponer algo nuevo, busca aquí y en el código. Si existe, extiéndel
 | Tareas reanudables de solo lectura | `tasks.py` | `tests/test_tasks.py`, `tests/test_task_coverage.py` |
 | Contexto del equipo en el prompt (sistema, fecha, rutas, shells) | `operational_context.py` | `tests/test_operational_context.py` |
 | Decisión de qué familias de capacidades entran en el turno (función pura) | `turn_route.py` | `tests/test_turn_route.py`, `tests/test_catalog_snapshot.py` |
+| Resumen de memoria de StoneWave al iniciar cada turno de chat | `turn_worker.py` (`personal_context`) | `tests/test_personal_context.py` |
 
 Evaluación del agente cerrada (paso 5.8): [docs/27-cierre-paso-5.8.md](27-cierre-paso-5.8.md). La continuidad, la recuperación, la reanudación y la verificación de operaciones ya se trabajaron y evaluaron.
 
@@ -41,13 +42,13 @@ Esta es la deuda arquitectónica principal. Está descrita y priorizada en [docs
 - Esa decisión se toma en `chat_with_tools` (`turn_worker.py`) con banderas calculadas por regex de `request_routing.py` (`requests_memory`, `requests_external_tools`, `requested_web_link`, `requests_local_read`).
 - Dentro de un turno, el catálogo solo se puede reducir (`limit_tools`). Tras leer datos privados, editar o lanzar un proceso desaparecen herramientas. Desde el Plan 2, cargar una Skill ya no recorta el catálogo y la web nativa sigue disponible tras datos privados, con confirmación por uso. Siguen fuera tras datos privados: `descubrir_mcp`, `iniciar_tarea`, los accesos MCP y los procesos.
 - Las herramientas nativas generales exigen Ollama local verificado. Con OpenRouter se usa una ruta anterior, guiada por regex.
-- La memoria de StoneWave se escribe automáticamente, pero solo se lee si el modelo llama a `search_stonewave_memory`.
+- La memoria de StoneWave se escribe automáticamente. Desde el Plan 3, cada turno de chat normal empieza con su resumen (`get_context`, máx. 2400 caracteres, `personal_context()` en `turn_worker.py`); para lo concreto, el modelo llama a `search_stonewave_memory`.
 - Presupuesto de un turno de chat (`turn_budget.py`): 10 peticiones, 60 s, 12 despachos, 6 por herramienta. En tareas: 16 peticiones y 150 s.
 
 ## Lo que no existe todavía
 
 - Un registro único de capacidades (hoy el catálogo se arma con banderas dispersas).
-- Contexto personal inyectado al iniciar un turno.
+- Recuperar recuerdos por el texto del mensaje al iniciar el turno (hoy solo entra el resumen general de StoneWave).
 - Plan o lista de pasos que el modelo mantenga en el chat normal.
 - Programación de tareas y recordatorios.
 - Subagentes o delegación.
@@ -82,9 +83,9 @@ Medida el 29 de noviembre de 2026 sobre `b8efecc`, con Python 3.14.10, `QT_QPA_P
 | `tests/test_tasks.py` | `TypeError: 'NoneType' object is not subscriptable` (línea ~281) | `e3cb727` «Ofrece capacidades locales y MCP sin selección previa de fuente» |
 | `tests/test_experiences.py` | `assert "inválidos" in send("/aprender …")` (línea 104) | `76f8745` «Simplifica el cierre conversacional sin retirar las garantías de ejecución» |
 
-Eran regresiones del trabajo posterior a la consolidación. Se corrigieron en el Plan 1. **Estado actual: 42 de 43 suites pasan** (incluye `test_catalog_snapshot.py` y `test_turn_route.py`); la que falta es la falla de entorno de abajo.
+Eran regresiones del trabajo posterior a la consolidación. Se corrigieron en el Plan 1. **Estado actual: 44 de 44 suites pasan** (incluye `test_catalog_snapshot.py`, `test_turn_route.py` y `test_personal_context.py`).
 
-**Falla conocida de entorno (noche del 29 nov 2026):** `tests/test_workspace_features.py` (`test_projects`, último turno de la ventana) termina con `0xC0000409` a los ~35 s. Falla igual en `main`, en el Plan 1 y en el Plan 2, y pasó por la tarde en `b8efecc`. Al fallar había en el equipo un Ollama con `nemotron-3.5-bolt:e4b` cargado y el servidor de StoneWave abierto por Hermes. La causa no está confirmada. Antes de culpar al código, vuelve a correrla con esos servicios detenidos.
+**Falla intermitente de entorno:** `tests/test_workspace_features.py` (`test_projects`, último turno de la ventana) terminó con `0xC0000409` a los ~35 s la noche del 29 nov 2026, en `main`, en el Plan 1 y en el Plan 2, aunque había pasado por la tarde. Volvió a pasar en la corrida siguiente (7 s). Cuando falló había en el equipo un Ollama con `nemotron-3.5-bolt:e4b` cargado y el servidor de StoneWave abierto por Hermes; la causa no está confirmada. Si vuelve a fallar, córrela con esos servicios detenidos antes de culpar al código.
 
 ## Archivos de la raíz que no son código vigente
 

@@ -263,7 +263,8 @@ def test_contextual_source_selection_without_opening_memory_first():
             assert asyncio.run(worker.chat()) == "Sigamos conversando."
         load.assert_not_called()
         memory.entries.assert_not_awaited()
-        memory.call.assert_not_awaited()
+        # Solo el resumen inicial del Plan 3 (get_context); ninguna otra consulta a StoneWave.
+        assert {call.args[0] for call in memory.call.await_args_list} == {"get_context"}
 
 
 def test_switch_from_memory_to_local_project():
