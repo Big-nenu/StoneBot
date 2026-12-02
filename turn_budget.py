@@ -20,8 +20,8 @@ class ProviderUnavailable(Exception):
 
 @dataclass(frozen=True)
 class BudgetLimits:
-    requests: int = 10
-    seconds: int = 60
+    requests: int = 12
+    seconds: int = 120
     proposals: int = 24
     dispatches: int = 12
     batch: int = 4

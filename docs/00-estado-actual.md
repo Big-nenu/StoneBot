@@ -43,7 +43,7 @@ Esta es la deuda arquitectónica principal. Está descrita y priorizada en [docs
 - Dentro de un turno, el catálogo solo se puede reducir (`limit_tools`). Tras leer datos privados, editar o lanzar un proceso desaparecen herramientas. Desde el Plan 2, cargar una Skill ya no recorta el catálogo y la web nativa sigue disponible tras datos privados, con confirmación por uso. Siguen fuera tras datos privados: `descubrir_mcp`, `iniciar_tarea`, los accesos MCP y los procesos.
 - Las herramientas nativas generales exigen Ollama local verificado. Con OpenRouter se usa una ruta anterior, guiada por regex.
 - La memoria de StoneWave se escribe automáticamente. Desde el Plan 3, cada turno de chat normal empieza con su resumen (`get_context`, máx. 2400 caracteres, `personal_context()` en `turn_worker.py`); para lo concreto, el modelo llama a `search_stonewave_memory`.
-- Presupuesto de un turno de chat (`turn_budget.py`): 10 peticiones, 60 s, 12 despachos, 6 por herramienta. En tareas: 16 peticiones y 150 s.
+- Presupuesto de un turno de chat (`turn_budget.py`): 12 peticiones, 120 s, 12 despachos, 6 por herramienta. En tareas: 16 peticiones y 150 s. Si el turno se corta por presupuesto o proveedor, el cierre ofrece escribir «continúa».
 
 ## Lo que no existe todavía
 

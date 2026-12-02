@@ -376,6 +376,8 @@ class Worker:
             return answer
         if summary:
             label += "\n\nResumen provisional del modelo\n" + summary
+        if self.execution is not None and reason in {"presupuesto_agotado", "proveedor"}:
+            label += "\n\nEscribe «continúa» y retomo el encargo desde lo registrado."
         return self.private_answer(label)
 
     def _run(self) -> TurnOutcome:

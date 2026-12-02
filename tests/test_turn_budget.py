@@ -1,5 +1,6 @@
 """Presupuesto compartido por las rutas del turno y preservación del diario."""
 import asyncio
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -171,12 +172,30 @@ def test_deadline_and_confirmation():
         assert worker.run().reason == "presupuesto_agotado"
 
 
+def test_defaults_and_continue_hint(root):
+    with patch.dict("os.environ", {}, clear=False):
+        for name in [key for key in os.environ if key.startswith("STONEBOT_TURN_")]:
+            del os.environ[name]
+        limits, invalid = BudgetLimits.configured(False)
+    assert (limits.requests, limits.seconds) == (12, 120) and not invalid
+    with patch.object(mcp_client, "default_root", return_value=root):
+        session = ChatSession(history=History(), ai=AISettings("ollama", "simulado"))
+        session.save_input("Revisa varias fuentes.", 1)
+        worker = session.begin_turn().create_worker()
+        for reason in ("presupuesto_agotado", "proveedor"):
+            assert "Escribe «continúa»" in worker.limited_answer(reason), reason
+        assert "continúa" not in worker.limited_answer("sin_progreso")
+    assert "continúa" not in Worker([]).limited_answer("presupuesto_agotado")
+
+
 if __name__ == "__main__":
     test_configuration_and_time()
     test_progress_and_bounds()
     asyncio.run(test_shared_request_guard())
     with TemporaryDirectory() as directory:
         test_preserves_pending(Path(directory))
+    with TemporaryDirectory() as directory:
+        test_defaults_and_continue_hint(Path(directory))
     test_pauses_task()
     test_desktop_keeps_outcome()
     test_deadline_and_confirmation()

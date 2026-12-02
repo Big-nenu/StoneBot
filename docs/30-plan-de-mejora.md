@@ -25,7 +25,7 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 | 1 | Red de seguridad y registro único de capacidades | [x] Hecho (29 nov 2026): regresiones corregidas, instantánea del catálogo y `turn_route.py`. El registro de herramientas queda pendiente. |
 | 2 | Privacidad como permiso, no como poda | [x] Hecho (29 nov 2026): las Skills no recortan el catálogo y la web sigue con permiso tras datos privados. |
 | 3 | Contexto personal al inicio del turno | [x] Hecho (29 nov 2026): `get_context` de StoneWave entra en cada turno de chat. |
-| 4 | Presupuesto por progreso y «continuar» | [ ] |
+| 4 | Presupuesto por progreso y «continuar» | [x] Hecho (30 nov 2026): 12 peticiones y 120 s por turno de chat, y el cierre ofrece «continúa». |
 | 5 | Evaluación de asistente y Skills personales | [ ] |
 
 ---
@@ -132,6 +132,12 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 **Criterio de cierre:** `tests/test_turn_budget.py` actualizado. Un encargo de 4 rondas con modelo local lento termina o se puede continuar sin repetir lo hecho.
 
 ---
+
+**Resultado (30 nov 2026)**
+- **Límites por defecto del chat:** de 10 a 12 peticiones y de 60 a 120 s. Con modelos locales, la mediana de una invocación completa ya rondaba los 24–30 s (docs/27) y la carga en frío del modelo suma más, así que 60 s cortaban encargos de 3 o 4 rondas. Las tareas siguen en 16 peticiones y 150 s. Despachos (12) y límite por herramienta (6) no cambian. Todo sigue configurable con variables de entorno `STONEBOT_TURN_*` (ver `turn_budget.py`).
+- **Cierre que ofrece continuar:** si el turno se corta por `presupuesto_agotado` o por `proveedor` y hay diario del encargo, la respuesta termina con «Escribe «continúa» y retomo el encargo desde lo registrado». El mecanismo ya existía: el turno siguiente recibe `resume_chat_work` y una pista del encargo interrumpido. No se ofrece con `sin_progreso`, porque seguir sin evidencia nueva no ayuda.
+- **No se hizo:** separar la latencia del modelo del tiempo de trabajo. El reloj sigue contándola; la espera de confirmaciones ya estaba excluida.
+- Pruebas: `tests/test_turn_budget.py` (valores por defecto y pista de continuar).
 
 ## Plan 5 · Evaluación de asistente y Skills personales
 
