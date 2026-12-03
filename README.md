@@ -11,7 +11,7 @@ StoneBot es un asistente personal local. Mantiene continuidad entre sesiones con
 ## Estado y plan de mejora
 
 - [Estado actual](docs/00-estado-actual.md): qué existe, dónde está, qué falta y reglas de trabajo. Es el punto de partida para cualquier agente o colaborador.
-- [Plan de mejora](docs/30-plan-de-mejora.md): los planes 0 a 5 para convertir a StoneBot en asistente de uso diario, con su estado.
+- [Plan de mejora](docs/30-plan-de-mejora.md): los planes 0 a 6 para convertir a StoneBot en asistente de uso diario, con su estado.
 
 Cambios recientes de arquitectura:
 
@@ -19,6 +19,7 @@ Cambios recientes de arquitectura:
 - **Privacidad como permiso.** Cargar una Skill ya no quita herramientas al modelo. Tras leer datos privados, la búsqueda y lectura web siguen disponibles, y cada uso pide confirmación indicando que viene después de leer datos privados.
 - **Contexto personal al iniciar el turno.** Cada turno de chat normal empieza con el resumen de StoneWave (`get_context`, hasta 2400 caracteres), tratado como datos y no como instrucciones. Si StoneWave falla o tarda más de 8 s, el turno sigue sin él. Se apaga con `STONEBOT_PERSONAL_CONTEXT=0`.
 - **Más margen por turno.** El chat admite 12 peticiones y 120 s por turno (antes 10 y 60 s). Si un turno se corta por presupuesto o por el proveedor, la respuesta ofrece escribir «continúa» para retomar el encargo desde lo registrado.
+- **Evaluación de asistente.** `experiments/eval_asistente.py` corre encargos de uso diario con el motor real sobre copias del perfil y de la memoria. Resultados y plan de correcciones: [docs/31](docs/31-evaluacion-asistente.md).
 
 ## Principios
 

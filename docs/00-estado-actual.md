@@ -31,6 +31,7 @@ Antes de proponer algo nuevo, busca aquí y en el código. Si existe, extiéndel
 | Contexto del equipo en el prompt (sistema, fecha, rutas, shells) | `operational_context.py` | `tests/test_operational_context.py` |
 | Decisión de qué familias de capacidades entran en el turno (función pura) | `turn_route.py` | `tests/test_turn_route.py`, `tests/test_catalog_snapshot.py` |
 | Resumen de memoria de StoneWave al iniciar cada turno de chat | `turn_worker.py` (`personal_context`) | `tests/test_personal_context.py` |
+| Evaluación de asistente con encargos de uso diario (sobre copias del perfil y la memoria) | `experiments/eval_asistente.py` | [docs/31](31-evaluacion-asistente.md) |
 
 Evaluación del agente cerrada (paso 5.8): [docs/27-cierre-paso-5.8.md](27-cierre-paso-5.8.md). La continuidad, la recuperación, la reanudación y la verificación de operaciones ya se trabajaron y evaluaron.
 
@@ -55,7 +56,8 @@ Esta es la deuda arquitectónica principal. Está descrita y priorizada en [docs
 - Skills con archivos de apoyo, y Skills en tareas.
 - Integraciones personales nativas (Gmail, calendario, Obsidian). Solo vía MCP genérico.
 - Herramientas nativas con modelos en la nube.
-- Evaluación con encargos de asistente diario. Las evaluaciones actuales usan archivos, MCP y procesos sintéticos.
+- Escribir, actualizar y borrar memoria desde el chat normal; buscar en chats anteriores; pasar al modelo la carpeta de Obsidian configurada (docs/31).
+- Un cierre natural cuando la evidencia es parcial: hoy se muestra evidencia cruda en lugar de la respuesta del modelo (docs/31, Plan 6).
 
 ## Reglas de trabajo para agentes
 

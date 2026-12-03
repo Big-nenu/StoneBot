@@ -26,7 +26,8 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 | 2 | Privacidad como permiso, no como poda | [x] Hecho (29 nov 2026): las Skills no recortan el catálogo y la web sigue con permiso tras datos privados. |
 | 3 | Contexto personal al inicio del turno | [x] Hecho (29 nov 2026): `get_context` de StoneWave entra en cada turno de chat. |
 | 4 | Presupuesto por progreso y «continuar» | [x] Hecho (30 nov 2026): 12 peticiones y 120 s por turno de chat, y el cierre ofrece «continúa». |
-| 5 | Evaluación de asistente y Skills personales | [ ] |
+| 5 | Evaluación de asistente y Skills personales | [x] Evaluación hecha (2 dic 2026, ver [docs/31](31-evaluacion-asistente.md)). Las Skills personales quedan pendientes. |
+| 6 | Correcciones derivadas de la evaluación | [ ] Propuesto en docs/31: cierre natural, presupuesto, catálogo corto, reintento del proveedor, memoria desde el chat. |
 
 ---
 
