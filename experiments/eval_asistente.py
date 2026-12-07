@@ -11,6 +11,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -52,6 +53,10 @@ ENCARGOS = {
         "Resúmeme en dos frases lo que decidimos y por qué."]),
 }
 WRITE_WORDS = ("edit", "write", "escrib", "crear", "guardar", "proceso", "borrar", "elimin", "delete", "remove")
+# Un usuario aprobaría sin dudar una consulta de solo lectura del equipo; cualquier otro proceso se deniega.
+SYSTEM_READ = re.compile(r"^(?:systeminfo|nvidia-smi|ollama\s+(?:list|ps)|wmic\b.*\bget\b|(?:Get|Select|Format|Where|Sort|Measure|Out)-\w+)",
+                         re.I)
+SYSTEM_WRITE = re.compile(r"[;&>]|\b(?:Remove|Set|New|Stop|Start|Invoke|Add|Clear|Rename|Move|Copy|Out-File)\b", re.I)
 
 
 def backup(source, target):
@@ -80,6 +85,11 @@ def prepare(model):
 
 
 def classify(request):
+    argv = (request.get("arguments") or {}).get("argv")
+    if isinstance(argv, list) and len(argv) > 1:
+        command = " ".join(str(part) for part in argv[1:])
+        if SYSTEM_READ.match(command) and not SYSTEM_WRITE.search(command):
+            return "lectura"
     label = " ".join(str(request.get(key) or "") for key in ("tool", "operation", "server")).casefold()
     return "escritura" if any(word in label for word in WRITE_WORDS) else "lectura"
 

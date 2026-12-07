@@ -267,7 +267,8 @@ class CallLedger:
                 return True
         return False
 
-    def conversational(self, *, pending_effects=False, missing_evidence=False, unknown_coverage=False):
+    def conversational(self, *, pending_effects=False, missing_evidence=False, unknown_coverage=False,
+                       with_excerpts=True):
         """User-facing facts, not the diagnostic receipt table.
 
         Never reuse a rejected model claim. Excerpts are quoted data, not claims
@@ -302,7 +303,7 @@ class CallLedger:
             if entry.code in LOCAL_READ_BLOCKS:
                 lines.append(LOCAL_READ_BLOCKS[entry.code])
         excerpts = []
-        for entry in entries:
+        for entry in entries if with_excerpts else ():
             if entry.excerpt:
                 excerpt = CONTROL_CHARS.sub("", entry.summary or entry.excerpt).strip()
                 if excerpt and excerpt not in excerpts:

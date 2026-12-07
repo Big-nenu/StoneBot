@@ -120,8 +120,20 @@ def test_e6_cancel_while_waiting(root):
 
 def test_e7_provider_error(root):
     error = ResponseError("Proveedor simulado no disponible.")
-    model = FakeModel(error)
+    model = FakeModel(error, error)  # el primer fallo transitorio se reintenta una vez
     events = run_turn(worker_for(), model, root / "perfil")
+    assert events.outcome() == [("error", str(error))], events.events
+
+
+def test_e7b_transient_provider_error_is_retried_once(root):
+    model = FakeModel(ResponseError("Proveedor simulado no disponible."), reply("Listo."))
+    events = run_turn(worker_for(), model, root / "perfil")
+    assert events.outcome() == [("finished", "Listo.")], events.events
+
+
+def test_e7c_client_errors_are_not_retried(root):
+    error = ResponseError("Solicitud inválida.", 400)
+    events = run_turn(worker_for(), FakeModel(error, reply("No debe llegar.")), root / "perfil")
     assert events.outcome() == [("error", str(error))], events.events
 
 
@@ -174,7 +186,8 @@ def test_cli_trace_redacts_and_reports_repeat(root):
 if __name__ == "__main__":
     for test in (test_e1_plain_reply, test_e2_project_read, test_e3_unknown_tool,
                  test_e4_repeat_closes_without_tools, test_e5_process_denied,
-                 test_e6_cancel_while_waiting, test_e7_provider_error, test_e8_tool_round_budget,
+                 test_e6_cancel_while_waiting, test_e7_provider_error, test_e7b_transient_provider_error_is_retried_once,
+                 test_e7c_client_errors_are_not_retried, test_e8_tool_round_budget,
                  test_e9_pause_task, test_cli_trace_redacts_and_reports_repeat):
         with TemporaryDirectory() as directory:
             test(Path(directory))

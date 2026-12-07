@@ -132,6 +132,20 @@ def test_real_stonewave_summary_reaches_the_model():
                 real.close()
 
 
+def test_memory_summary_and_memory_tools_do_not_spend_extra_dispatches():
+    worker = Worker([], pool=pool(), save_task=lambda *a, **k: None, memory=memory())
+    worker.local_ollama = True
+    model = FakeModel(reply("Listo."))
+    with patch.dict(os.environ, {"STONEBOT_DISCOVER_MCP": ""}), patch("turn_worker.load_servers", return_value={}):
+        asyncio.run(worker.chat_with_tools(SimpleNamespace(chat=model.chat),
+                                           [dict(SYSTEM), {"role": "user", "content": "Hola."}], {}))
+    assert worker.budget.snapshot()["despachadas"] == 0
+    asyncio.run(worker.show_sw_activity("recent_notes"))
+    assert worker.budget.snapshot()["despachadas"] == 0
+    asyncio.run(worker.call_memory("query_memory", text="algo"))
+    assert worker.budget.snapshot()["despachadas"] == 1
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for check in tests:

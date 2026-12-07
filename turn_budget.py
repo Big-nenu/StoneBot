@@ -23,7 +23,7 @@ class BudgetLimits:
     requests: int = 12
     seconds: int = 120
     proposals: int = 24
-    dispatches: int = 12
+    dispatches: int = 16
     batch: int = 4
     per_tool: int = 6
 

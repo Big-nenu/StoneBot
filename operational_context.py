@@ -29,6 +29,16 @@ def operational_prompt(ai, *, task, project, preferences):
     return "\n\n" + "\n\n".join(blocks)
 
 
+def configured_obsidian_vault():
+    """Carpeta de Obsidian que el usuario configuró, si existe."""
+    from chat_preferences import load_obsidian_vault
+    try:
+        folder = load_obsidian_vault()
+    except (OSError, RuntimeError):
+        return ""
+    return folder if folder and Path(folder).is_dir() else ""
+
+
 def local_environment_prompt():
     """Datos observados del equipo. Solo para un modelo verificado como local."""
     home = Path.home()
@@ -42,6 +52,9 @@ def local_environment_prompt():
     workspace = home / "Projects"
     if workspace.is_dir():
         context["carpeta_de_proyectos_detectada"] = str(workspace)
+    vault = configured_obsidian_vault()
+    if vault:
+        context["carpeta_de_obsidian_configurada"] = vault
     if platform.system() == "Windows":
         shells = {}
         for name in ("powershell.exe", "pwsh.exe", "cmd.exe"):
@@ -55,6 +68,7 @@ def local_environment_prompt():
           "Para consultar proyectos locales, usa la carpeta de proyectos detectada si existe; no la confundas con el proyecto activo. "
           "Si buscas una carpeta por nombre, intenta localizarla con las herramientas disponibles "
           "en la carpeta personal o el proyecto antes de pedir una ruta absoluta. "
+          "La carpeta de Obsidian configurada, si aparece, es la bóveda de notas del usuario. "
           "No supongas que un programa existe. Un shell encontrado no implica permiso para ejecutarlo. "
           "No compartas los datos privados de este entorno con servicios externos sin autorización."
     )

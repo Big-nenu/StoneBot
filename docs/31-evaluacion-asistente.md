@@ -46,7 +46,7 @@ Ordenadas por impacto. Se ven en los dos modelos.
 1. **El cierre sustituye la respuesta del modelo por un volcado de evidencia.**
    - Con evidencia «parcial» o presupuesto agotado, el usuario recibe JSON crudo: 9 de 13 turnos con qwen y 3 de 13 con nemotron.
    - Como el primer turno del encargo 10 fue un volcado, los turnos siguientes no tuvieron nada que retomar. La continuidad depende de que la primera respuesta sea buena.
-2. **Encabezado «Archivos locales» fijo.** Aparece aunque no se haya usado ningún archivo (encargos 2, 6 y 10).
+2. **Encabezado «Archivos locales».** Aparece también cuando la respuesta viene de la memoria o de la web (encargos 2, 6 y 10). Ver la segunda medición: es una marca de privacidad, pero el rótulo confunde.
 3. **Los despachos se cuentan doble para las herramientas de memoria.** Cada llamada cuenta una vez en el bucle de herramientas y otra en `call_memory`. Además `personal_context()` consume uno por turno. En el encargo 2, qwen hizo 9 propuestas y gastó los 12 despachos en 7 peticiones.
 4. **Catálogo de 24 herramientas en un chat normal**, con alias MCP directos y el servidor de pruebas `server_everything` (activo en tu perfil). La 4B se dispersa y nemotron usó `get_env` para «revisar el equipo». Cada ronda ronda los 4500 a 7000 tokens de una ventana de 8192.
 5. **Un error del proveedor deja el turno sin respuesta.** qwen terminó el turno 3 del encargo 10 con «token repeat limit», sin reintento.
@@ -84,3 +84,38 @@ python experiments/eval_asistente.py --model qwen3.5:4b --solo 2,3
 ```
 
 Requiere Ollama con el modelo descargado y las carpetas de perfil y memoria de tu usuario (se copian, no se modifican).
+
+## Segunda medición (Plan 6, 2 de diciembre de 2026)
+
+Mismos 10 encargos, mismos modelos y la misma herramienta, tras las correcciones del Plan 6. Las respuestas con «volcado» son las que muestran evidencia cruda (JSON) en lugar de una respuesta.
+
+| Medición | qwen3.5:4b | nemotron e4b |
+|---|---|---|
+| Plan 5 (base) | 10 de 13 turnos con volcado | 3 de 13 |
+| Plan 6, corrida A | 7 de 13 | 0 de 13 |
+| Plan 6, corrida final | 10 de 13 | 1 de 13 |
+
+- **nemotron:** cierre natural en 12 de 13 turnos. El único volcado es el encargo 6, que agotó las 12 peticiones explorando la bóveda de Obsidian sin llegar a escribir un resumen.
+- **qwen3.5:4b:** sin mejora medible. Varía mucho de una corrida a otra (3, 6 y 3 respuestas naturales). El motivo ya no son los despachos (ahora coinciden con las propuestas), sino que explora hasta agotar las 12 peticiones o el tiempo, con llamadas fallidas o sin ejecutar. En ese caso el cierre sigue siendo el estricto.
+- **Los resultados por encargo con nemotron son parecidos a la base** (2 ✔, 6 ◐, 2 ✘, con variación de una corrida a otra en los encargos 4 y 5). Lo que cambió es cómo se responde, no cuántos encargos se resuelven.
+- **Encargo 6:** ahora el modelo recibe la carpeta de Obsidian configurada y la encuentra; con nemotron explora y se queda sin presupuesto.
+- **Encargo 7:** el modelo pidió ejecutar un comando de solo lectura (`systeminfo`) pero lo armó mal (`cmd.exe /systeminfo`) y la herramienta lo denegó. Es una falla del modelo, no del motor.
+- **Encargo 8:** nemotron reconoce que no tiene herramientas para escribir, actualizar ni borrar memoria y lo dice sin inventar. La capacidad sigue ausente.
+- **Reintento del proveedor:** no se activó en ninguna corrida; se probó solo con pruebas automáticas.
+
+### Qué se corrigió
+
+- Los despachos se cuentan una vez por llamada; el resumen de memoria inicial no gasta ninguno. El tope por turno sube de 12 a 16.
+- En turnos de solo lectura con observaciones reales y sin llamadas fallidas ni omitidas, la respuesta del modelo se conserva y los límites (cobertura parcial, tiempo) se avisan en una línea, sin repetirse. La regla estricta sigue para efectos, denegaciones, llamadas fallidas, instrucciones inyectadas en documentos y peticiones de cobertura completa.
+- El aviso «Escribe «continúa»…» ahora también aparece cuando el cierre estricto sustituye la respuesta.
+- Un error transitorio del proveedor (estado -1, 500, 502, 503 o 504) se reintenta una vez; los errores del cliente (4xx) no.
+- La carpeta de Obsidian configurada llega al modelo como parte del entorno local.
+- El encabezado «Archivos locales» no es un defecto de texto: marca la respuesta como derivada de datos locales para no enviarla a un modelo en la nube. Lo que confunde es el rótulo, no la lógica.
+
+### Qué sigue sin resolverse
+
+1. **Cierre por presupuesto con llamadas fallidas u omitidas:** sigue mostrando evidencia cruda. Un cierre natural aquí requiere una síntesis del modelo limitada a las observaciones verificadas, con una llamada adicional al modelo.
+2. **Modelo por defecto:** con el mismo motor, nemotron resuelve de forma natural y rápida (4 a 40 s por turno); qwen3.5:4b no.
+3. **Servidor `server_everything`:** sigue activo en el perfil. Sus herramientas de prueba están en el catálogo.
+4. **Capacidades ausentes:** guardar, actualizar y olvidar memoria desde el chat; buscar en chats anteriores.
+5. **Continuidad en varios turnos (encargo 10):** el modelo pide aclaraciones en lugar de decidir y no mantiene un hilo útil; no inventa.

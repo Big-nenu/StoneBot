@@ -27,7 +27,8 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 | 3 | Contexto personal al inicio del turno | [x] Hecho (29 nov 2026): `get_context` de StoneWave entra en cada turno de chat. |
 | 4 | Presupuesto por progreso y «continuar» | [x] Hecho (30 nov 2026): 12 peticiones y 120 s por turno de chat, y el cierre ofrece «continúa». |
 | 5 | Evaluación de asistente y Skills personales | [x] Evaluación hecha (2 dic 2026, ver [docs/31](31-evaluacion-asistente.md)). Las Skills personales quedan pendientes. |
-| 6 | Correcciones derivadas de la evaluación | [ ] Propuesto en docs/31: cierre natural, presupuesto, catálogo corto, reintento del proveedor, memoria desde el chat. |
+| 6 | Correcciones derivadas de la evaluación | [x] Hecho en parte (2 dic 2026): cierre natural en solo lectura, despachos, reintento del proveedor y carpeta de Obsidian. Pendiente: Plan 7. |
+| 7 | Cierre natural con fallos, memoria desde el chat y chats anteriores | [ ] Propuesto |
 
 ---
 
@@ -151,6 +152,30 @@ Un plan a la vez, cada uno en su rama (`claude/plan-N-...`). Un plan no empieza 
 **Criterio de cierre:** resultados por modelo documentados y los fallos clasificados (modelo, arquitectura o ausente).
 
 ---
+
+## Plan 6 · Correcciones derivadas de la evaluación
+
+**Causa que ataca:** las deficiencias 1 a 5 de [docs/31](31-evaluacion-asistente.md).
+
+**Resultado (2 dic 2026)**
+- **Cierre natural en solo lectura** (`turn_worker.py`, `run`): si el turno fue de solo lectura, hay observaciones reales y no hubo llamadas fallidas ni omitidas, la respuesta del modelo se conserva y los límites se avisan una sola vez, sin evidencia cruda. Se mantiene el cierre estricto para efectos, denegaciones, llamadas fallidas, instrucciones inyectadas, lecturas MCP vacías y peticiones de cobertura completa.
+- **Despachos:** `call_memory` ya no cuenta una segunda vez lo que el bucle de herramientas contó; el resumen inicial de memoria no gasta ninguno; el tope por turno sube de 12 a 16.
+- **Aviso de continuar** también en el cierre estricto.
+- **Reintento del proveedor:** una vez ante estados -1, 500, 502, 503 y 504 (`TRANSIENT_PROVIDER_STATUS`). Los 4xx no se reintentan.
+- **Carpeta de Obsidian configurada** como parte del entorno local que ve el modelo.
+- Pruebas: `tests/test_closing_read_only.py` (5), `tests/test_engine_headless.py` (reintento), `tests/test_personal_context.py` (despachos). Suite completa: 45 de 45.
+- **Medición:** docs/31, segunda medición. nemotron pasa de 3 a 1 volcado en 13 turnos; qwen3.5:4b no mejora de forma medible.
+- **No se hizo (a propósito):** acortar el catálogo de herramientas (el diseño de visibilidad de MCP es de un plan validado; lo práctico es desactivar `server_everything` en el perfil), y las herramientas de memoria desde el chat (requieren decidir la confirmación del usuario).
+
+---
+
+## Plan 7 · Cierre natural con fallos, memoria desde el chat y chats anteriores (propuesto)
+
+- **Cierre con llamadas fallidas u omitidas:** una síntesis del modelo limitada a las observaciones verificadas, con una llamada adicional al modelo, para que el cierre estricto tampoco vuelque evidencia cruda. Hay un antecedente (`summarize_local_reads`).
+- **Memoria desde el chat:** guardar, actualizar y olvidar recuerdos con confirmación del usuario.
+- **Búsqueda en chats anteriores:** una herramienta de solo lectura sobre el historial.
+- **Modelo por defecto:** valorar nemotron e4b en lugar de qwen3.5:4b según la segunda medición.
+- Repetir la evaluación de docs/31.
 
 ## Después de estos planes
 

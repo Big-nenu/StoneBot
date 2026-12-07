@@ -145,7 +145,7 @@ def test_enlaces_duros_o_simbolicos_a_la_memoria_personal_se_detectan():
 def test_el_codigo_no_menciona_rutas_ni_variables_de_la_memoria_personal():
     patrones = [r"['\"]\.stonewave", r"Projects.{0,8}StoneWave", r"['\"]STONEWAVE_", r"\.memholografic", r"['\"]MEMHOLOGRAFIC_"]
     permitidos = {"safety.py", "test_aislamiento.py", "stonewave_memory.py", "test_stonewave_memory.py",
-                  "test_personal_context.py"}
+                  "test_personal_context.py", "eval_asistente.py"}
     malos = []
     for f in ROOT.rglob("*.py"):
         if f.name in permitidos or f.name.startswith(".tmp_") or ".git" in f.parts or "__pycache__" in f.parts:

@@ -19,6 +19,7 @@ Cambios recientes de arquitectura:
 - **Privacidad como permiso.** Cargar una Skill ya no quita herramientas al modelo. Tras leer datos privados, la búsqueda y lectura web siguen disponibles, y cada uso pide confirmación indicando que viene después de leer datos privados.
 - **Contexto personal al iniciar el turno.** Cada turno de chat normal empieza con el resumen de StoneWave (`get_context`, hasta 2400 caracteres), tratado como datos y no como instrucciones. Si StoneWave falla o tarda más de 8 s, el turno sigue sin él. Se apaga con `STONEBOT_PERSONAL_CONTEXT=0`.
 - **Más margen por turno.** El chat admite 12 peticiones y 120 s por turno (antes 10 y 60 s). Si un turno se corta por presupuesto o por el proveedor, la respuesta ofrece escribir «continúa» para retomar el encargo desde lo registrado.
+- **Cierre más natural.** En turnos de solo lectura con observaciones reales y sin llamadas fallidas, la respuesta del modelo se conserva y los límites se avisan en una línea, en lugar de volcar evidencia cruda. Los errores transitorios del proveedor se reintentan una vez, y la carpeta de Obsidian configurada llega al modelo.
 - **Evaluación de asistente.** `experiments/eval_asistente.py` corre encargos de uso diario con el motor real sobre copias del perfil y de la memoria. Resultados y plan de correcciones: [docs/31](docs/31-evaluacion-asistente.md).
 
 ## Principios

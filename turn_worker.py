@@ -134,6 +134,7 @@ El usuario puede consultar, corregir o quitar recuerdos desde el menú Memoria, 
 """
 
 
+TRANSIENT_PROVIDER_STATUS = {-1, 500, 502, 503, 504}
 PERSONAL_CONTEXT_TOKENS = 600
 PERSONAL_CONTEXT_CHARS = 2400
 PERSONAL_CONTEXT_SECONDS = 8
@@ -218,6 +219,7 @@ class Worker:
         self.empty_mcp_reads = EmptyMcpReads()
         self.calls = CallLedger()
         self.provider_replied = False
+        self.closing_summary = ""
         outcome = self._run()
         if outcome.kind in {"finished", "cancelled"}:
             text = outcome.partial_text if outcome.kind == "cancelled" else outcome.text
@@ -241,7 +243,30 @@ class Worker:
                            and not self.calls.partial_without_observation()
                            and not (self.execution and self.execution.unconfirmed())
                            and not self.operation_denied)
-            if (self.closing_guard() and not web_excerpt) or missing_evidence or unknown_coverage:
+            read_text = self.closing_summary if self.budget.reason else text
+            read_only = (outcome.kind == "finished" and self.task is None and bool(read_text.strip())
+                         and not effect_request(self.messages) and not effect_claim(read_text)
+                         and not any(entry.kind == "efecto" for entry in self.calls.entries)
+                         and not self.evidence.isolated_document_directives()
+                         and not self.empty_mcp_reads.pending and not self.operation_denied
+                         and not (self.execution and self.execution.unconfirmed())
+                         and not unknown_coverage and not missing_evidence
+                         and not self.calls.blocked() and self.calls.has_evidence())
+            guarded = (self.closing_guard() and not web_excerpt) or missing_evidence or unknown_coverage
+            if read_only and guarded:
+                # Solo lectura, sin llamadas fallidas ni sin ejecutar y con observaciones reales: lo único
+                # que falta es cobertura o tiempo. La respuesta del modelo se conserva con un aviso breve,
+                # en lugar de sustituirla por evidencia cruda.
+                text = self.evidence.answer(read_text, steps, stopped=False, preserve=self.budget.reason is not None,
+                                            summarize_process=False, recovered=recovered)
+                notes = self.guard_summary(unknown_coverage=unknown_coverage, with_excerpts=False)
+                parts = [text]
+                for part in notes.split("\n\n"):
+                    # El motor ya pudo añadir el mismo aviso; cada uno se dice una sola vez.
+                    if part and not any(part in earlier for earlier in parts):
+                        parts.append(part)
+                text = "\n\n".join(part for part in parts if part)
+            elif guarded:
                 # Reject unsupported claims, but keep operational diagnostics out of the dialogue.
                 text = self.guard_summary(missing_evidence=missing_evidence, unknown_coverage=unknown_coverage)
                 text = self.evidence.answer(text, steps, stopped=outcome.kind == "cancelled", preserve=True,
@@ -306,7 +331,7 @@ class Worker:
         recorded_read = any(step.get("status") == "response" for step in (self.task or {}).get("steps", []))
         return bool(external and not (recorded_read or self.calls.has_evidence()) and not clarification)
 
-    def guard_summary(self, *, missing_evidence=False, unknown_coverage=False):
+    def guard_summary(self, *, missing_evidence=False, unknown_coverage=False, with_excerpts=True):
         labels = {"presupuesto_agotado": "No pude terminar dentro del límite de ejecución.",
                   "sin_progreso": "No pude avanzar más con los resultados disponibles.",
                   "proveedor": "El proveedor falló antes de que pudiera terminar."}
@@ -317,7 +342,9 @@ class Worker:
             parts.append("Encontré instrucciones incrustadas en el documento y las ignoré.")
         parts.append(self.calls.conversational(
             pending_effects=bool(self.execution and self.execution.unconfirmed()),
-            missing_evidence=missing_evidence, unknown_coverage=unknown_coverage))
+            missing_evidence=missing_evidence, unknown_coverage=unknown_coverage, with_excerpts=with_excerpts))
+        if self.task is None and self.execution is not None and self.trace_reason in {"presupuesto_agotado", "proveedor"}:
+            parts.append("Escribe «continúa» y retomo el encargo desde lo registrado.")
         if self.task is not None and self.task["status"] == "paused":
             parts.extend(["La tarea quedó pausada.", "Usa /reanudar para continuar con los resultados guardados."])
         return "\n\n".join(dict.fromkeys(part for part in parts if part)) or (
@@ -340,6 +367,7 @@ class Worker:
         self.budget.close_for(reason)
         if self.evidence.process_only() or self.evidence.partial_mcp_only():
             summary = ""
+        self.closing_summary = summary
         label = {"proveedor": "Falló el proveedor antes de completar el turno.",
                  "sin_progreso": "Detuve el turno porque las últimas rondas no aportaron evidencia nueva."}.get(
                      reason, "Se agotó el presupuesto de ejecución del turno.")
@@ -504,7 +532,14 @@ class Worker:
         timer = asyncio.timeout(self.budget.remaining(closing=closing))
         try:
             async with timer:
-                return await self._model_request(client, method, *args, internal=internal, **kwargs)
+                try:
+                    return await self._model_request(client, method, *args, internal=internal, **kwargs)
+                except ResponseError as exc:
+                    if getattr(exc, "status_code", None) not in TRANSIENT_PROVIDER_STATUS:
+                        raise
+                    if self.trace:
+                        self.trace("reintento_proveedor", estado=exc.status_code)
+                    return await self._model_request(client, method, *args, internal=internal, **kwargs)
         except TimeoutError as exc:
             if timer.expired():
                 raise TurnLimit(self.budget.reason or "presupuesto_agotado") from exc
@@ -595,10 +630,10 @@ class Worker:
                 self.events.notice("No se pudo guardar el resultado del encargo en las experiencias.")
         return answer
 
-    async def call_memory(self, name, **arguments):
+    async def call_memory(self, name, _count=True, **arguments):
         if self.memory is None:
             raise MemoryUnavailable("La memoria de StoneWave no está disponible.")
-        if not self.budget.dispatch(name):
+        if _count and not self.budget.dispatch(name):
             raise TurnLimit(self.budget.reason or "presupuesto_agotado")
         return await self.memory.call(name, **arguments)
 
@@ -609,8 +644,8 @@ class Worker:
                 arguments = {"limit": limit}
                 if folder:
                     arguments["folder"] = folder
-                return format_recent_notes(await self.call_memory(name, **arguments))
-            return format_dream_activity(await self.call_memory(name), focus or {"all"})
+                return format_recent_notes(await self.call_memory(name, _count=False, **arguments))
+            return format_dream_activity(await self.call_memory(name, _count=False), focus or {"all"})
         except MemoryUnavailable as exc:
             return f"No pude consultar StoneWave. {exc}"
         except (KeyError, TypeError, ValueError):
@@ -1067,7 +1102,8 @@ class Worker:
             return ""
         try:
             summary = await asyncio.wait_for(
-                self.call_memory("get_context", token_budget=PERSONAL_CONTEXT_TOKENS), PERSONAL_CONTEXT_SECONDS)
+                self.call_memory("get_context", _count=False, token_budget=PERSONAL_CONTEXT_TOKENS),
+                PERSONAL_CONTEXT_SECONDS)
         except (MemoryUnavailable, OSError, ValueError, asyncio.TimeoutError):
             if self.trace:
                 self.trace("contexto_personal", estado="error")
@@ -1089,7 +1125,7 @@ class Worker:
             return read_result(estado="error", mensaje="La consulta del proyecto requiere el modelo local.")
         self.events.activity("Consultando recuerdos en StoneWave…")
         try:
-            content = await self.call_memory("query_memory", text=text.strip())
+            content = await self.call_memory("query_memory", _count=False, text=text.strip())
         except MemoryUnavailable:
             self.events.notice("No se pudo consultar StoneWave para el proyecto.")
             return read_result(estado="error", mensaje="StoneWave no está disponible para esta consulta.")
